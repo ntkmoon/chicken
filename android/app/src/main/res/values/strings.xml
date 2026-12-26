@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Chicken Revolution: Warrior</string>
+    <string name="title_activity_main">Chicken Revolution: Warrior</string>
+    <string name="package_name">com.chickenrevolution.warrior</string>
+    <string name="custom_url_scheme">com.chickenrevolution.warrior</string>
+</resources>
