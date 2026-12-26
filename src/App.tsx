@@ -16,6 +16,7 @@ import {
   MAX_STAGE,
   persistSaveData,
 } from './game/constants';
+import { preloadCoreAssets } from './game/assetCache';
 import { pollGamepad, resetGamepadState } from './game/gamepad';
 import { sound } from './game/sound';
 import { isTouchLikeDevice, requestAppFullscreen } from './hooks/usePlayViewport';
@@ -51,6 +52,11 @@ export default function App() {
     persistSaveData(saveData);
     sound.setMuted(saveData.muted);
   }, [saveData]);
+
+  // Warm up global sprite cache immediately so battle starts with 100% loaded equipment
+  useEffect(() => {
+    preloadCoreAssets(saveData.equippedWeaponId, saveData.equippedHelmetId);
+  }, [saveData.equippedWeaponId, saveData.equippedHelmetId]);
 
   // Allow starting from the Title Screen or closing Options using a gamepad
   useEffect(() => {
@@ -426,126 +432,126 @@ export default function App() {
     );
   }
 
-  // Authentic Title Screen matching the trailer (bg_18 + top bg_20 banner + PLAY + orange Gear + Defense badge)
+  // Authentic Title Screen matching the trailer — full-bleed edge-to-edge with zero black sidebars
   return (
-    <div className="h-dvh w-screen overflow-hidden bg-black text-slate-100 flex flex-col items-center justify-center p-safe select-none">
-      {/* Main 3:2 Arcade Title Frame shrinks cleanly to leave space for bottom progress strip */}
-      <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
-        <div
-          className="relative aspect-[480/320] max-w-full max-h-full overflow-hidden bg-[#0a0d12]"
-          style={{
-            width:
-              'min(calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), calc((100dvh - 54px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * 1.5))',
-          }}
-        >
-        <img
-          src={GAME_ASSETS.titleHeroBg}
-          alt="Chicken Revolution: Warrior Hero"
-          className="absolute inset-0 w-full h-full object-cover object-center"
-        />
+    <div className="relative h-dvh w-screen overflow-hidden bg-[#0a0d12] text-slate-100 select-none">
+      {/* Full-bleed Hero Background filling the entire display */}
+      <img
+        src={GAME_ASSETS.titleHeroBg}
+        alt="Chicken Revolution: Warrior Hero"
+        className="absolute inset-0 w-full h-full object-cover object-center"
+      />
+      {/* Subtle top/bottom legibility gradient so overlaid logo & strip pop cleanly */}
+      <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-black/35 via-transparent to-black/65" />
 
-        {/* Top centered CHICKEN REVOLUTIONS transparent logo (bg_20_b8ba7052.png) */}
-        <img
-          src={GAME_ASSETS.titleLogo}
-          alt="Chicken Revolutions"
-          className="absolute top-[2.5%] left-1/2 -translate-x-1/2 w-[74%] sm:w-[62%] max-h-[26%] object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.85)] pointer-events-none"
-        />
-
-        {/* Version label at top-right */}
-        <span
-          className="absolute top-[3.5%] right-[3.5%] font-mono-num text-[11px] sm:text-sm font-extrabold tracking-wider text-white pointer-events-none"
-          style={{ textShadow: '0 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000' }}
-        >
-          V1.0.0
-        </span>
-
-        {/* Bottom-left: DEFENSE badge (also enters Endless Arena) */}
-        <button
-          onClick={() => {
-            sound.dodge();
-            startEndlessArena();
-          }}
-          className="group absolute bottom-[4%] left-[2.8%] w-[21%] sm:w-[19%] flex flex-col items-center cursor-pointer transition-transform hover:scale-105 active:scale-95"
-          title="Vào Đấu Trường Vô Tận (Endless Arena)"
-        >
+      {/* Foreground Title Controls inside safe-area margin */}
+      <div className="relative z-10 h-full w-full flex flex-col justify-between p-safe">
+        {/* Top Row: Centered Logo + Version */}
+        <div className="relative w-full pt-2 sm:pt-3 px-4 flex justify-center">
           <img
-            src={GAME_ASSETS.defenseChickenBadge}
-            alt="Defense Chicken II Revolutions"
-            className="w-full h-auto object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.9)]"
+            src={GAME_ASSETS.titleLogo}
+            alt="Chicken Revolutions"
+            className="h-[clamp(56px,22dvh,128px)] max-w-[78%] w-auto object-contain drop-shadow-[0_6px_14px_rgba(0,0,0,0.9)] pointer-events-none"
           />
           <span
-            className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600/90 border border-black text-[9px] sm:text-[10px] font-extrabold text-white tracking-wide shadow"
+            className="absolute top-2.5 right-4 font-mono-num text-[11px] sm:text-sm font-extrabold tracking-wider text-white pointer-events-none"
+            style={{ textShadow: '0 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000' }}
           >
-            <InfinityIcon className="w-3 h-3" />
-            ARENA
+            V1.0.0
           </span>
-        </button>
+        </div>
 
-        {/* Bottom-center: Giant glowing yellow PLAY button (matches video!) */}
-        <button
-          onClick={() => {
-            sound.dodge();
-            setScreen('UPGRADES');
-          }}
-          className="absolute bottom-[5.5%] left-1/2 -translate-x-1/2 w-[31%] sm:w-[29%] cursor-pointer transition-transform hover:scale-105 active:scale-95 flex items-center justify-center"
-          aria-label="Play"
-        >
-          <img
-            src={GAME_ASSETS.labelPlay}
-            alt="PLAY"
-            className="w-full h-auto object-contain drop-shadow-[0_6px_0_rgba(0,0,0,0.85)]"
-          />
-        </button>
+        {/* Bottom Action Row + Compact Progress Strip */}
+        <div className="w-full flex flex-col items-center gap-1.5 sm:gap-2 pb-1">
+          <div className="w-full max-w-[920px] px-4 sm:px-8 flex items-end justify-between gap-4">
+            {/* Bottom-left: DEFENSE badge (Endless Arena) */}
+            <button
+              onClick={() => {
+                sound.dodge();
+                startEndlessArena();
+              }}
+              className="group w-[clamp(74px,24dvh,148px)] flex flex-col items-center cursor-pointer transition-transform hover:scale-105 active:scale-95 shrink-0"
+              title="Vào Đấu Trường Vô Tận (Endless Arena)"
+            >
+              <img
+                src={GAME_ASSETS.defenseChickenBadge}
+                alt="Defense Chicken II Revolutions"
+                className="w-full h-auto object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.9)]"
+              />
+              <span
+                className="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600/95 border border-black text-[9px] sm:text-[10px] font-extrabold text-white tracking-wide shadow"
+              >
+                <InfinityIcon className="w-3 h-3" />
+                ARENA
+              </span>
+            </button>
 
-        {/* Bottom-right: Big glossy orange OPTION gear button */}
-        <button
-          onClick={() => {
-            sound.dodge();
-            setShowOptions(true);
-          }}
-          className="absolute bottom-[5%] right-[3.5%] w-[12%] sm:w-[11%] aspect-square cursor-pointer transition-transform hover:scale-110 hover:rotate-12 active:scale-95 flex items-center justify-center"
-          aria-label="Option"
-          title="Cài đặt (Option)"
-        >
-          <img
-            src={GAME_ASSETS.iconGearOption}
-            alt="OPTION"
-            className="w-full h-full object-contain drop-shadow-[0_5px_10px_rgba(0,0,0,0.85)] pointer-events-none"
-          />
-        </button>
-      </div>
-      </div>
+            {/* Bottom-center: Giant glowing yellow PLAY button */}
+            <button
+              onClick={() => {
+                sound.dodge();
+                setScreen('UPGRADES');
+              }}
+              className="w-[clamp(124px,38dvh,228px)] cursor-pointer transition-transform hover:scale-105 active:scale-95 flex items-center justify-center shrink-0 mb-1"
+              aria-label="Play"
+            >
+              <img
+                src={GAME_ASSETS.labelPlay}
+                alt="PLAY"
+                className="w-full h-auto object-contain drop-shadow-[0_6px_0_rgba(0,0,0,0.85)]"
+              />
+            </button>
 
-      {/* Compact progress summary + Co-op button always visible underneath the arcade screen */}
-      <div className="shrink-0 w-full px-3 py-1.5 sm:py-2 bg-[#090c12]/95 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] sm:text-xs font-mono-num text-slate-400">
-        <GoldBadge amount={saveData.gold} size="sm" />
-        <span aria-hidden="true" className="hidden sm:inline">·</span>
-        <span className="inline-flex items-center gap-1.5">
-          <span>STAGE</span>
-          <SpriteNumber value={`${saveData.highestUnlockedStage}/128`} variant="bigWhite" digitHeightClass="h-3" />
-        </span>
-        <span aria-hidden="true" className="hidden sm:inline">·</span>
-        <span className="inline-flex items-center gap-1.5">
-          <span>COMBO</span>
-          <SpriteNumber value={saveData.bestCombo} variant="cyan" digitHeightClass="h-3" />
-        </span>
-        <span aria-hidden="true" className="hidden md:inline">·</span>
-        <span className="hidden md:inline-flex items-center gap-1.5">
-          <span>ARENA</span>
-          <SpriteNumber value={saveData.endlessBestKills} variant="bigWhite" digitHeightClass="h-3" />
-        </span>
-        <button
-          onClick={() => {
-            sound.dodge();
-            setCoopRoom(null);
-            setCoopResult(null);
-            setScreen('COOP_LOBBY');
-          }}
-          className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[32px] px-3 py-1 rounded-full bg-emerald-950/85 hover:bg-emerald-900 border border-emerald-400/60 text-emerald-200 font-bold transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Users className="w-3.5 h-3.5 shrink-0" />
-          CO-OP 2–4 NGƯỜI
-        </button>
+            {/* Bottom-right: Big glossy orange OPTION gear button */}
+            <button
+              onClick={() => {
+                sound.dodge();
+                setShowOptions(true);
+              }}
+              className="w-[clamp(48px,16dvh,88px)] aspect-square cursor-pointer transition-transform hover:scale-110 hover:rotate-12 active:scale-95 flex items-center justify-center shrink-0 mb-1"
+              aria-label="Option"
+              title="Cài đặt (Option)"
+            >
+              <img
+                src={GAME_ASSETS.iconGearOption}
+                alt="OPTION"
+                className="w-full h-full object-contain drop-shadow-[0_5px_10px_rgba(0,0,0,0.85)] pointer-events-none"
+              />
+            </button>
+          </div>
+
+          {/* Compact progress summary + Co-op button integrated cleanly at the bottom */}
+          <div className="w-full px-3 py-1 bg-[#090c12]/80 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] sm:text-xs font-mono-num text-slate-300 backdrop-blur-[2px]">
+            <GoldBadge amount={saveData.gold} size="sm" />
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span>STAGE</span>
+              <SpriteNumber value={`${saveData.highestUnlockedStage}/128`} variant="bigWhite" digitHeightClass="h-3" />
+            </span>
+            <span aria-hidden="true" className="hidden sm:inline">·</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span>COMBO</span>
+              <SpriteNumber value={saveData.bestCombo} variant="cyan" digitHeightClass="h-3" />
+            </span>
+            <span aria-hidden="true" className="hidden md:inline">·</span>
+            <span className="hidden md:inline-flex items-center gap-1.5">
+              <span>ARENA</span>
+              <SpriteNumber value={saveData.endlessBestKills} variant="bigWhite" digitHeightClass="h-3" />
+            </span>
+            <button
+              onClick={() => {
+                sound.dodge();
+                setCoopRoom(null);
+                setCoopResult(null);
+                setScreen('COOP_LOBBY');
+              }}
+              className="inline-flex items-center gap-1.5 min-h-[30px] px-3 py-0.5 rounded-full bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-400/70 text-emerald-200 font-bold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              CO-OP 2–4 NGƯỜI
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Authentic OPTION Modal (bg_19_c4c6d9eb.png) */}

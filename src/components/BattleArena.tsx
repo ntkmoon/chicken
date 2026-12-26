@@ -22,19 +22,23 @@ import {
   COMBO_GLOW_DIGIT_PATHS,
   computePlayerStats,
   CYAN_COMBO_DIGIT_PATHS,
-  EFFECT_SPRITE_PATHS,
   FLOOR_MAX_Y,
   FLOOR_MIN_Y,
   GAME_ASSETS,
   getBiomeForStage,
   getStageConfig,
   MAX_COMBO,
-  NPC_SPRITE_PATHS,
   NpcSpriteKey,
   WEAPON_SWAPS,
 } from '../game/constants';
 import {
-  getAllArsenalSpriteEntries,
+  getCachedArsenalSprites,
+  getCachedEffectImages,
+  getCachedImage,
+  getCachedNpcSprites,
+  preloadMatchCriticalAssets,
+} from '../game/assetCache';
+import {
   getSwapWeaponDef,
   resolveEffectiveWeaponCategory,
   resolveWeaponSlashStyle,
@@ -175,6 +179,10 @@ export function BattleArena({
   const { isTouchMode, isPortrait, isFullscreen, canFullscreen, toggleFullscreen } = usePlayViewport();
   const isTouchPortrait = isTouchMode && isPortrait;
   const isTouchLandscape = isTouchMode && !isPortrait;
+  const isTouchModeRef = useRef(isTouchMode);
+  isTouchModeRef.current = isTouchMode;
+  const isTouchPortraitRef = useRef(isTouchPortrait);
+  isTouchPortraitRef.current = isTouchPortrait;
 
   const stats = computePlayerStats(saveData);
   const stageCfg = getStageConfig(stage);
@@ -247,91 +255,100 @@ export function BattleArena({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    const dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
-    canvas.width = CANVAS_WIDTH * dpr;
-    canvas.height = CANVAS_HEIGHT * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Dynamic full-bleed canvas transform (eliminates black sidebars on wide 20:9 Android phones)
+    let viewScale = 1;
+    let viewOffsetX = 0;
+    let viewOffsetY = 0;
+    let viewPadX = 0;
+    let canvasDpr = 1;
+
+    const syncCanvasSize = () => {
+      const parent = canvas.parentElement;
+      const cssW = Math.max(1, parent?.clientWidth || window.innerWidth || CANVAS_WIDTH);
+      const cssH = Math.max(1, parent?.clientHeight || window.innerHeight || CANVAS_HEIGHT);
+      const rawDpr = window.devicePixelRatio || 1;
+      // Cap DPR sensibly on mobile WebView to prevent GPU stalls & sluggish movement
+      canvasDpr = isTouchModeRef.current ? Math.min(1.65, Math.max(1, rawDpr)) : Math.min(2, Math.max(1, rawDpr));
+      const targetW = Math.round(cssW * canvasDpr);
+      const targetH = Math.round(cssH * canvasDpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      if (isTouchPortraitRef.current) {
+        viewScale = cssW / CANVAS_WIDTH;
+        viewOffsetX = 0;
+        viewOffsetY = (cssH - CANVAS_HEIGHT * viewScale) / 2;
+        viewPadX = 0;
+      } else {
+        const aspect = cssW / cssH;
+        const baseAspect = CANVAS_WIDTH / CANVAS_HEIGHT;
+        if (aspect >= baseAspect) {
+          // Wider than 16:9: fill full height and bleed background seamlessly horizontally
+          viewScale = cssH / CANVAS_HEIGHT;
+          viewOffsetX = (cssW - CANVAS_WIDTH * viewScale) / 2;
+          viewOffsetY = 0;
+          viewPadX = Math.max(0, viewOffsetX / viewScale);
+        } else {
+          // Narrower than 16:9: fit width cleanly
+          viewScale = cssW / CANVAS_WIDTH;
+          viewOffsetX = 0;
+          viewOffsetY = (cssH - CANVAS_HEIGHT * viewScale) / 2;
+          viewPadX = 0;
+        }
+      }
+    };
+    syncCanvasSize();
+    window.addEventListener('resize', syncCanvasSize);
+    window.addEventListener('orientationchange', syncCanvasSize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && canvas.parentElement
+        ? new ResizeObserver(syncCanvasSize)
+        : null;
+    if (resizeObserver && canvas.parentElement) {
+      resizeObserver.observe(canvas.parentElement);
+    }
 
     const biome = mode === 'ENDLESS' ? 'volcano' : getBiomeForStage(stage);
-    const skyImg = new Image();
-    const groundImg = new Image();
-    const goldCoinImg = new Image();
-    const mysteryImg = new Image();
-    goldCoinImg.src = GAME_ASSETS.goldCoin;
-    mysteryImg.src = GAME_ASSETS.iconMysteryQuestion;
+    const skyUrl =
+      biome === 'forest'
+        ? GAME_ASSETS.skyForest
+        : biome === 'fortress'
+        ? GAME_ASSETS.skyFortress
+        : GAME_ASSETS.skyVolcano;
+    const groundUrl =
+      biome === 'forest'
+        ? GAME_ASSETS.groundForest
+        : biome === 'fortress'
+        ? GAME_ASSETS.groundFortress
+        : GAME_ASSETS.groundVolcano;
 
-    const effectImages: Partial<Record<CombatEffectSpriteKey, HTMLImageElement>> = {};
-    (Object.keys(EFFECT_SPRITE_PATHS) as CombatEffectSpriteKey[]).forEach((k) => {
-      const img = new Image();
-      img.src = EFFECT_SPRITE_PATHS[k];
-      effectImages[k] = img;
-    });
+    // Pull all sprites directly from persistent global cache (zero recreate lag / zero pop-in)
+    const skyImg = getCachedImage(skyUrl);
+    const groundImg = getCachedImage(groundUrl);
+    const goldCoinImg = getCachedImage(GAME_ASSETS.goldCoin);
+    const mysteryImg = getCachedImage(GAME_ASSETS.iconMysteryQuestion);
+    const effectImages = getCachedEffectImages();
+    const npcSprites = getCachedNpcSprites();
+    const arsenalSprites = getCachedArsenalSprites();
 
-    const npcSprites: Partial<Record<NpcSpriteKey, HTMLImageElement>> = {};
-    (Object.keys(NPC_SPRITE_PATHS) as NpcSpriteKey[]).forEach((k) => {
-      const img = new Image();
-      img.src = NPC_SPRITE_PATHS[k];
-      npcSprites[k] = img;
-    });
+    // Ensure critical equipped gear & biome assets are decoded right away
+    const teammateWeaponIds = (coopRoom?.players ?? []).map((p) => p.loadout.weaponId);
+    void preloadMatchCriticalAssets(biome, saveData.equippedWeaponId, saveData.equippedHelmetId, teammateWeaponIds);
 
-    const arsenalSprites: Record<string, HTMLImageElement> = {};
-    const imgCacheByUrl = new Map<string, HTMLImageElement>();
-    for (const entry of getAllArsenalSpriteEntries()) {
-      let im = imgCacheByUrl.get(entry.url);
-      if (!im) {
-        im = new Image();
-        im.src = entry.url;
-        imgCacheByUrl.set(entry.url, im);
-      }
-      arsenalSprites[entry.key] = im;
-    }
-
-    const labelComboCyanImg = new Image();
-    labelComboCyanImg.src = GAME_ASSETS.labelComboCyan;
-    const comboGlowMaskImg = new Image();
-    comboGlowMaskImg.src = GAME_ASSETS.comboGlowMask;
-    const shockwaveRingImg = new Image();
-    shockwaveRingImg.src = GAME_ASSETS.fxShockwaveRing;
-    const goldFlareImg = new Image();
-    goldFlareImg.src = GAME_ASSETS.fxGoldFlare;
-    const comboDigitImgs = CYAN_COMBO_DIGIT_PATHS.map((src) => {
-      const im = new Image();
-      im.src = src;
-      return im;
-    });
-    const comboGlowDigitImgs = COMBO_GLOW_DIGIT_PATHS.map((src) => {
-      const im = new Image();
-      im.src = src;
-      return im;
-    });
-    const bigWhiteDigitImgs = BIG_WHITE_DIGIT_PATHS.map((src) => {
-      const im = new Image();
-      im.src = src;
-      return im;
-    });
     const uiSprites: ArenaUiSprites = {
-      labelComboCyan: labelComboCyanImg,
-      comboGlowMask: comboGlowMaskImg,
-      comboDigits: comboDigitImgs,
-      comboGlowDigits: comboGlowDigitImgs,
-      bigWhiteDigits: bigWhiteDigitImgs,
-      shockwaveRing: shockwaveRingImg,
-      goldFlare: goldFlareImg,
+      labelComboCyan: getCachedImage(GAME_ASSETS.labelComboCyan),
+      comboGlowMask: getCachedImage(GAME_ASSETS.comboGlowMask),
+      comboDigits: CYAN_COMBO_DIGIT_PATHS.map(getCachedImage),
+      comboGlowDigits: COMBO_GLOW_DIGIT_PATHS.map(getCachedImage),
+      bigWhiteDigits: BIG_WHITE_DIGIT_PATHS.map(getCachedImage),
+      shockwaveRing: getCachedImage(GAME_ASSETS.fxShockwaveRing),
+      goldFlare: getCachedImage(GAME_ASSETS.fxGoldFlare),
     };
-
-    if (biome === 'forest') {
-      skyImg.src = GAME_ASSETS.skyForest;
-      groundImg.src = GAME_ASSETS.groundForest;
-    } else if (biome === 'fortress') {
-      skyImg.src = GAME_ASSETS.skyFortress;
-      groundImg.src = GAME_ASSETS.groundFortress;
-    } else {
-      skyImg.src = GAME_ASSETS.skyVolcano;
-      groundImg.src = GAME_ASSETS.groundVolcano;
-    }
 
     let nextId = 1;
     let time = 0;
@@ -481,6 +498,7 @@ export function BattleArena({
       critBonus: number;
       range: number;
     } | null = null;
+    let attackBufferTimer = 0;
     const tornadoes: TornadoEntity[] = [];
     const hazards: HazardZone[] = [];
     const pickups: PickupEntity[] = [];
@@ -1928,7 +1946,12 @@ export function BattleArena({
     actionsRef.current = {
       attack: () => {
         if ((!isCoop && pausedRef.current) || finishCalledRef.current || playerDyingTimer > 0 || localDowned) return;
-        if (player.attackTimer > 0 || player.dodgeTimer > 0) return;
+        if (player.attackTimer > 0 || player.dodgeTimer > 0) {
+          // Buffer rapid taps so the follow-up swing fires on the first ready frame
+          attackBufferTimer = 0.14;
+          return;
+        }
+        attackBufferTimer = 0;
 
         const hasFrenzy = player.buffs.some((b) => b.type === 'frenzy');
         const hasSlow = player.buffs.some((b) => b.type === 'slow');
@@ -1966,10 +1989,8 @@ export function BattleArena({
             ? 'twinblade'
             : 'default';
 
-        if (!triggerBlue) {
-          if (effectiveCategory === 'spear') {
-            addDustSplash(player.x - player.facing * 6, player.y, 0.72, 'skid', player.facing);
-          }
+        if (effectiveCategory === 'spear') {
+          addDustSplash(player.x - player.facing * 6, player.y, 0.72, 'skid', player.facing);
         }
 
         const isThrowingBlade = effectiveCategory === 'dagger';
@@ -1988,7 +2009,7 @@ export function BattleArena({
             : profile.baseReach + stats.reachBonus * 2.4 + (triggerBlue ? 90 : 0);
           pendingPlayerSlash = null;
           pendingPlayerThrow = {
-            threshold: 0.30,
+            threshold: 0.04,
             isBlue: triggerBlue,
             weaponId: activeBladeDef.id,
             accentColor: activeBladeDef.accentColor,
@@ -2019,49 +2040,61 @@ export function BattleArena({
                   player.attackSwingIndex
                 );
 
-          if (effectiveCategory === 'spear' && triggerBlue) {
-            addRingWave(player.x + player.facing * 56, player.y - 8, 12, 86, 'blue', 0.42);
-          } else if (
-            effectiveCategory !== 'axe' &&
-            effectiveCategory !== 'hammer' &&
-            (vfxStyle === 'blue_heavy' || vfxStyle === 'red_heavy' || triggerBlue)
-          ) {
-            addGroundCrack(
-              player.x + player.facing * Math.round(hitRadius * 0.52),
-              player.y,
-              'crack',
-              triggerBlue ? 0.92 : 0.76
-            );
-          }
-
           const slashDuration =
             (effectiveCategory === 'hammer'
-              ? 0.62
+              ? 0.56
               : effectiveCategory === 'axe' || vfxStyle === 'wolf_roar'
-              ? 0.54
+              ? 0.48
               : effectiveCategory === 'spear'
-              ? 0.34
-              : 0.44) + (triggerBlue ? 0.08 : 0);
+              ? 0.30
+              : 0.38) + (triggerBlue ? 0.08 : 0);
 
-          const swingStartThreshold =
-            effectiveCategory === 'hammer'
-              ? 0.44
-              : effectiveCategory === 'axe'
-              ? 0.32
-              : effectiveCategory === 'spear'
-              ? 0.16
-              : 0.25;
+          const finalRadius = Math.max(effectiveCategory === 'hammer' ? 68 : 62, hitRadius);
 
-          pendingPlayerSlash = {
-            threshold: swingStartThreshold,
-            isBlue: triggerBlue,
-            isHammerCircle: effectiveCategory === 'hammer',
-            weaponKind: effectiveWeaponKind,
-            accentColor: activeSlashColor,
-            vfxStyle,
-            duration: slashDuration,
-            radius: Math.max(effectiveCategory === 'hammer' ? 68 : 62, hitRadius),
-          };
+          if (effectiveCategory === 'hammer') {
+            // Brief grounded slam windup synced EXACTLY with damage winStart (0.12)
+            pendingPlayerSlash = {
+              threshold: 0.12,
+              isBlue: triggerBlue,
+              isHammerCircle: true,
+              weaponKind: effectiveWeaponKind,
+              accentColor: activeSlashColor,
+              vfxStyle,
+              duration: slashDuration,
+              radius: finalRadius,
+            };
+          } else {
+            // Spawn melee slash VFX IMMEDIATELY on press — zero perceived delay!
+            pendingPlayerSlash = null;
+            slashes.push({
+              x: player.x,
+              y: player.y,
+              facing: player.facing,
+              isBlue: triggerBlue,
+              isSpin: false,
+              isHammerCircle: false,
+              weaponKind: effectiveWeaponKind,
+              accentColor: activeSlashColor,
+              vfxStyle,
+              life: slashDuration,
+              maxLife: slashDuration,
+              radius: finalRadius,
+            });
+            if (vfxStyle === 'axe_chop_blue' || vfxStyle === 'axe_chop_red') {
+              const impactX = player.x + player.facing * Math.round(finalRadius * 0.62);
+              screenShake = Math.max(screenShake, triggerBlue ? 0.2 : 0.12);
+              addGroundCrack(impactX, player.y, 'crack', triggerBlue ? 0.8 : 0.62);
+              addDustSplash(impactX, player.y, triggerBlue ? 0.85 : 0.68, 'skid', player.facing);
+              addParticles(impactX, player.y - 4, '#D6C3A5', triggerBlue ? 9 : 6, 105);
+            } else if (vfxStyle === 'blue_heavy' || vfxStyle === 'red_heavy' || triggerBlue) {
+              addGroundCrack(
+                player.x + player.facing * Math.round(hitRadius * 0.52),
+                player.y,
+                'crack',
+                triggerBlue ? 0.92 : 0.76
+              );
+            }
+          }
         }
       },
       dodge: () => {
@@ -2631,18 +2664,18 @@ export function BattleArena({
 
             const winStart =
               activeCategory === 'hammer'
-                ? 0.42
+                ? 0.12
                 : activeCategory === 'axe'
-                ? 0.30
+                ? 0.06
                 : activeCategory === 'spear'
-                ? 0.16
-                : 0.25;
+                ? 0.02
+                : 0.04;
             const winEnd =
               activeCategory === 'hammer'
-                ? 0.78
+                ? 0.62
                 : activeCategory === 'spear'
-                ? 0.68
-                : 0.72;
+                ? 0.56
+                : 0.60;
 
             if (progress >= winStart && progress <= winEnd) {
               for (const e of enemies) {
@@ -2672,8 +2705,20 @@ export function BattleArena({
               }
             }
           }
+          // Fire buffered follow-up attack immediately when swing lock expires
+          if (player.attackTimer <= 0 && attackBufferTimer > 0) {
+            attackBufferTimer = 0;
+            actionsRef.current?.attack();
+          }
         } else {
-          // Free to move
+          if (attackBufferTimer > 0) {
+            attackBufferTimer = Math.max(0, attackBufferTimer - dt);
+            if (attackBufferTimer > 0 && player.dodgeTimer <= 0) {
+              attackBufferTimer = 0;
+              actionsRef.current?.attack();
+            }
+          }
+          // Free to move with smooth proportional analog joystick response
           const keys = keysRef.current;
           let mx = dpadRef.current.x + gamepadAxisRef.current.x;
           let my = dpadRef.current.y + gamepadAxisRef.current.y;
@@ -2685,15 +2730,19 @@ export function BattleArena({
           my *= reverseMult;
 
           if (mx !== 0 || my !== 0) {
-            const len = Math.hypot(mx, my) || 1;
-            mx /= len;
-            my /= len;
-            if (Math.abs(mx) > 0.1) player.facing = mx > 0 ? 1 : -1;
+            const len = Math.hypot(mx, my);
+            // Keep smooth proportional analog speed below magnitude 1; clamp only diagonals > 1
+            if (len > 1) {
+              mx /= len;
+              my /= len;
+            }
+            const effectiveLen = Math.min(1, len);
+            if (Math.abs(mx) > 0.06) player.facing = mx > 0 ? 1 : -1;
             player.vx = mx * stats.moveSpeed * speedMult;
-            player.vy = my * stats.moveSpeed * 0.74 * speedMult;
+            player.vy = my * stats.moveSpeed * 0.78 * speedMult;
             player.x += player.vx * dt;
             player.y += player.vy * dt;
-            player.walkPhase += dt * 14 * speedMult;
+            player.walkPhase += dt * (10 + 5 * effectiveLen) * speedMult;
           }
         }
 
@@ -3709,6 +3758,14 @@ export function BattleArena({
         }
       }
 
+      ctx.setTransform(
+        canvasDpr * viewScale,
+        0,
+        0,
+        canvasDpr * viewScale,
+        canvasDpr * viewOffsetX,
+        canvasDpr * viewOffsetY
+      );
       renderArenaFrame(ctx, {
         player,
         costume: stats.costume,
@@ -3764,6 +3821,7 @@ export function BattleArena({
         unlockedWeapons: saveData.unlockedWeapons,
         uiSprites,
         comboPopTimer,
+        viewPadX,
         time,
       });
 
@@ -3775,6 +3833,9 @@ export function BattleArena({
     return () => {
       cancelAnimationFrame(rafId);
       unsubCoop();
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', syncCanvasSize);
+      window.removeEventListener('orientationchange', syncCanvasSize);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
@@ -3788,7 +3849,7 @@ export function BattleArena({
     const rect = pad.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const maxR = rect.width * 0.34;
+    const maxR = rect.width * 0.42;
     let dx = clientX - cx;
     let dy = clientY - cy;
     const dist = Math.hypot(dx, dy);
@@ -3798,10 +3859,18 @@ export function BattleArena({
     }
     const nx = maxR > 0 ? dx / maxR : 0;
     const ny = maxR > 0 ? dy / maxR : 0;
-    dpadRef.current.x = Math.abs(nx) > 0.12 ? nx : 0;
-    dpadRef.current.y = Math.abs(ny) > 0.12 ? ny : 0;
+    const mag = Math.hypot(nx, ny);
+    if (mag < 0.08) {
+      dpadRef.current.x = 0;
+      dpadRef.current.y = 0;
+    } else {
+      // Smoothly ramp velocity from deadzone edge up to full speed
+      const scaled = (Math.min(1, mag) - 0.08) / 0.92;
+      dpadRef.current.x = (nx / mag) * scaled;
+      dpadRef.current.y = (ny / mag) * scaled;
+    }
     if (joyKnobRef.current) {
-      joyKnobRef.current.style.transform = `translate(${dx}px, ${dy}px)`;
+      joyKnobRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
     }
   };
 
@@ -3810,7 +3879,7 @@ export function BattleArena({
     dpadRef.current.x = 0;
     dpadRef.current.y = 0;
     if (joyKnobRef.current) {
-      joyKnobRef.current.style.transform = 'translate(0px, 0px)';
+      joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
     }
   };
 
@@ -3868,7 +3937,7 @@ export function BattleArena({
         src={GAME_ASSETS.btnRed}
         alt=""
         draggable={false}
-        className={`relative object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.75)] pointer-events-none transition-transform duration-75 ${knobSizeClass}`}
+        className={`relative object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.75)] pointer-events-none will-change-transform ${knobSizeClass}`}
       />
     </div>
   );
@@ -4040,26 +4109,16 @@ export function BattleArena({
       className={`h-dvh w-screen overflow-hidden text-slate-100 flex select-none relative ${
         isTouchPortrait
           ? 'bg-[#090c12] flex-col p-safe'
-          : isTouchMode
-            ? 'bg-black items-center justify-center p-safe'
-            : 'bg-black items-center justify-center p-0'
+          : 'bg-[#0c1017] items-center justify-center p-0'
       }`}
     >
-      {/* Main Arcade Canvas Stage: full-width top in portrait, centered full-fit 16:9 in landscape/desktop */}
+      {/* Main Arcade Canvas Stage: full-width top in portrait, FULL-BLEED edge-to-edge in landscape/desktop */}
       <div
-        className={`relative bg-black overflow-hidden ${
+        className={`relative bg-[#0c1017] overflow-hidden ${
           isTouchPortrait
             ? 'w-full aspect-video shrink-0 border-b border-white/15'
-            : 'aspect-video max-w-full max-h-full'
+            : 'w-full h-full'
         }`}
-        style={
-          isTouchPortrait
-            ? undefined
-            : {
-                width:
-                  'min(calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), calc((100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * 1.7778))',
-              }
-        }
       >
         <canvas
           ref={canvasRef}
@@ -4069,8 +4128,16 @@ export function BattleArena({
         {/* Top-Left HUD Overlay: HP Bar + Gold Counter + Co-op teammates */}
         <div
           className={`absolute z-10 flex flex-col items-start pointer-events-none ${
-            isTouchLandscape ? 'top-1.5 left-2 gap-0.5' : 'top-2 left-2.5 sm:top-3 sm:left-3.5 gap-1 sm:gap-1.5'
+            isTouchLandscape ? 'gap-0.5' : 'top-2 left-2.5 sm:top-3 sm:left-3.5 gap-1 sm:gap-1.5'
           }`}
+          style={
+            isTouchLandscape
+              ? {
+                  top: 'max(6px, env(safe-area-inset-top, 0px))',
+                  left: 'max(10px, env(safe-area-inset-left, 0px))',
+                }
+              : undefined
+          }
         >
           <div
             className={`relative ${
@@ -4168,8 +4235,16 @@ export function BattleArena({
         {/* Top-Right Controls: Endless Cash-Out + Fullscreen + Mute + Pause */}
         <div
           className={`absolute z-10 flex items-center ${
-            isTouchLandscape ? 'top-1.5 right-2 gap-1' : 'top-2 right-2.5 sm:top-3 sm:right-3.5 gap-1.5 sm:gap-2'
+            isTouchLandscape ? 'gap-1' : 'top-2 right-2.5 sm:top-3 sm:right-3.5 gap-1.5 sm:gap-2'
           }`}
+          style={
+            isTouchLandscape
+              ? {
+                  top: 'max(6px, env(safe-area-inset-top, 0px))',
+                  right: 'max(10px, env(safe-area-inset-right, 0px))',
+                }
+              : undefined
+          }
         >
           {mode === 'ENDLESS' && (
             <button
@@ -4257,10 +4332,16 @@ export function BattleArena({
         {(hud.buffs.length > 0 || hud.priestCount > 0) && (
           <div
             className={`absolute z-10 flex flex-col items-end gap-0.5 pointer-events-none ${
-              isTouchLandscape
-                ? 'top-[clamp(36px,14dvh,48px)] right-2'
-                : 'top-12 sm:top-14 right-2.5 sm:right-3.5 gap-1'
+              isTouchLandscape ? '' : 'top-12 sm:top-14 right-2.5 sm:right-3.5 gap-1'
             }`}
+            style={
+              isTouchLandscape
+                ? {
+                    top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + clamp(32px, 12.5dvh, 42px))',
+                    right: 'max(10px, env(safe-area-inset-right, 0px))',
+                  }
+                : undefined
+            }
           >
             {hud.buffs.map((b) => (
               <div
@@ -4306,8 +4387,13 @@ export function BattleArena({
         {/* Kill Counter: top-center on landscape mobile (never covered by controls), bottom-center otherwise */}
         <div
           className={`absolute left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 pointer-events-none ${
-            isTouchLandscape ? 'top-1.5' : isTouchPortrait ? 'bottom-1.5' : 'bottom-20'
+            isTouchLandscape ? '' : isTouchPortrait ? 'bottom-1.5' : 'bottom-20'
           }`}
+          style={
+            isTouchLandscape
+              ? { top: 'max(6px, env(safe-area-inset-top, 0px))' }
+              : undefined
+          }
         >
           <span
             className={`font-display font-black text-white tracking-wide tabular-nums leading-none ${

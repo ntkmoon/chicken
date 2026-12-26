@@ -514,5 +514,6 @@ export interface ArenaRenderState {
   unlockedWeapons?: string[];
   uiSprites?: ArenaUiSprites;
   comboPopTimer?: number;
+  viewPadX?: number;
   time: number;
 }

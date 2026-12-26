@@ -1612,8 +1612,11 @@ function getEnemyDrawConfig(enemy: EnemyEntity) {
 }
 
 export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRenderState) {
+  const padX = Math.max(0, state.viewPadX ?? 0);
+  const fullLeft = -padX;
+  const fullWidth = CANVAS_WIDTH + padX * 2;
   ctx.save();
-  ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+  ctx.clearRect(fullLeft - 24, -24, fullWidth + 48, CANVAS_HEIGHT + 48);
 
   if (state.screenShake > 0) {
     const dx = (Math.random() - 0.5) * state.screenShake * 12;
@@ -1622,31 +1625,69 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
   }
 
   // 1. Two-layer original game background (Sky/Parallax + Ground Battle Road)
+  // On wide phones (viewPadX > 0), mirror-tile seamlessly across both side wings with zero black bars!
   const skyGrad = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
   skyGrad.addColorStop(0, '#0f172a');
   skyGrad.addColorStop(0.45, '#1e293b');
   skyGrad.addColorStop(1, '#111418');
   ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+  ctx.fillRect(fullLeft - 24, -24, fullWidth + 48, CANVAS_HEIGHT + 48);
 
-  if (state.skyImage && state.skyImage.complete && state.skyImage.naturalWidth > 0) {
-    ctx.drawImage(state.skyImage, 0, 0, CANVAS_WIDTH + 42, 270);
-  }
+  const drawWideLayer = (
+    img: HTMLImageElement | null | undefined,
+    y: number,
+    h: number,
+    mainW: number
+  ) => {
+    if (!img || !img.complete || img.naturalWidth <= 0) return;
+    if (padX > 0) {
+      const wingW = Math.max(CANVAS_WIDTH, padX + 40);
+      // Center primary strip aligned cleanly to [0, CANVAS_WIDTH] so mirror seams match perfectly
+      ctx.drawImage(img, 0, y, CANVAS_WIDTH, h);
+      // Mirrored left wing: image u=0 sits right at x=0, extending left to -wingW
+      ctx.save();
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, y, wingW, h);
+      ctx.restore();
+      // Mirrored right wing: image u=1 sits right at x=CANVAS_WIDTH, extending right to CANVAS_WIDTH + wingW
+      ctx.save();
+      ctx.translate(CANVAS_WIDTH, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, -wingW, y, wingW, h);
+      ctx.restore();
+    } else {
+      ctx.drawImage(img, 0, y, mainW, h);
+    }
+  };
 
-  if (state.groundImage && state.groundImage.complete && state.groundImage.naturalWidth > 0) {
-    ctx.drawImage(state.groundImage, 0, 120, CANVAS_WIDTH + 52, CANVAS_HEIGHT - 120);
+  drawWideLayer(state.skyImage, -12, 282, CANVAS_WIDTH + 42);
+  drawWideLayer(state.groundImage, 120, CANVAS_HEIGHT - 108, CANVAS_WIDTH + 52);
+
+  // Subtle soft vignette on far extended side wings to keep focus on the main 960px combat zone
+  if (padX > 8) {
+    const leftWingGrad = ctx.createLinearGradient(fullLeft, 0, 0, 0);
+    leftWingGrad.addColorStop(0, 'rgba(6, 10, 18, 0.34)');
+    leftWingGrad.addColorStop(1, 'rgba(6, 10, 18, 0)');
+    ctx.fillStyle = leftWingGrad;
+    ctx.fillRect(fullLeft - 24, -24, padX + 24, CANVAS_HEIGHT + 48);
+
+    const rightWingGrad = ctx.createLinearGradient(CANVAS_WIDTH, 0, CANVAS_WIDTH + padX, 0);
+    rightWingGrad.addColorStop(0, 'rgba(6, 10, 18, 0)');
+    rightWingGrad.addColorStop(1, 'rgba(6, 10, 18, 0.34)');
+    ctx.fillStyle = rightWingGrad;
+    ctx.fillRect(CANVAS_WIDTH, -24, padX + 24, CANVAS_HEIGHT + 48);
   }
 
   // Chapter mood tint & subtle legibility scrim
   if (state.tintColor) {
     ctx.fillStyle = state.tintColor;
-    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    ctx.fillRect(fullLeft - 24, -24, fullWidth + 48, CANVAS_HEIGHT + 48);
   }
   const floorScrim = ctx.createLinearGradient(0, FLOOR_MIN_Y - 20, 0, CANVAS_HEIGHT);
   floorScrim.addColorStop(0, 'rgba(10, 12, 16, 0.02)');
   floorScrim.addColorStop(1, 'rgba(10, 12, 16, 0.22)');
   ctx.fillStyle = floorScrim;
-  ctx.fillRect(0, FLOOR_MIN_Y - 20, CANVAS_WIDTH, CANVAS_HEIGHT - (FLOOR_MIN_Y - 20));
+  ctx.fillRect(fullLeft - 24, FLOOR_MIN_Y - 20, fullWidth + 48, CANVAS_HEIGHT - (FLOOR_MIN_Y - 20) + 24);
 
   // 1b. Ground Cracks, Lightning Scorch Cracks & Burn Craters (npc_1473..1474, npc_1501..1508)
   for (const gc of state.groundCracks ?? []) {
@@ -1737,38 +1778,43 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
     }
   }
 
-  // 2. Hazard Zones (Bomber targeting crosshairs & glow)
-  const targetGlowImg = state.npcSprites?.targetGlow;
-  const targetCrossImg = state.npcSprites?.targetCrosshair;
+  // 2. Hazard Zones (Sharp Bomber targeting reticles — crisp & readable on mobile)
   for (const h of state.hazards) {
     const ratio = Math.min(1, h.elapsed / h.duration);
-    const pulse = 0.94 + Math.sin(state.time * 22) * 0.08;
-    const rx = h.radius * 2.15 * pulse;
-    const ry = h.radius * 0.96 * pulse;
+    const pulse = 0.96 + Math.sin(state.time * 22) * 0.04;
+    const rx = h.radius * pulse;
+    const ry = h.radius * 0.45 * pulse;
     ctx.save();
-    if (targetGlowImg && targetGlowImg.complete && targetGlowImg.naturalWidth > 0) {
-      ctx.globalAlpha = 0.4 + ratio * 0.5;
-      ctx.drawImage(targetGlowImg, h.x - rx / 2, h.y - ry / 2, rx, ry);
-    }
-    if (targetCrossImg && targetCrossImg.complete && targetCrossImg.naturalWidth > 0) {
-      ctx.globalAlpha = 0.85;
-      ctx.drawImage(targetCrossImg, h.x - rx / 2, h.y - ry / 2, rx, ry);
-    } else {
-      ctx.fillStyle = `rgba(239, 68, 68, ${0.14 + ratio * 0.25})`;
-      ctx.beginPath();
-      ctx.ellipse(h.x, h.y, h.radius, h.radius * 0.45, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#EF4444';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
+    // Translucent danger fill warming up toward detonation
+    ctx.fillStyle = `rgba(239, 68, 68, ${0.14 + ratio * 0.28})`;
+    ctx.beginPath();
+    ctx.ellipse(h.x, h.y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Inner countdown ring
-    ctx.globalAlpha = 0.92;
+    // Crisp outer red border ring
+    ctx.strokeStyle = ratio > 0.72 && Math.floor(state.time * 20) % 2 === 0 ? '#FEF08A' : '#EF4444';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(h.x, h.y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Short cardinal ticks for unmistakable bomb landing center
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(h.x - rx * 0.32, h.y);
+    ctx.lineTo(h.x + rx * 0.32, h.y);
+    ctx.moveTo(h.x, h.y - ry * 0.45);
+    ctx.lineTo(h.x, h.y + ry * 0.45);
+    ctx.stroke();
+
+    // Expanding inner countdown fill ring
+    ctx.fillStyle = `rgba(250, 204, 21, ${0.18 + ratio * 0.24})`;
     ctx.strokeStyle = '#FACC15';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.ellipse(h.x, h.y, h.radius * ratio, h.radius * 0.45 * ratio, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
@@ -2376,13 +2422,11 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
           ? 'katana'
           : 'sword';
 
-      // Draw fading dash-slash afterimages behind the player
+      // Draw fading dash-slash afterimages behind the player (no shadowBlur for smooth mobile FPS)
       for (const ghost of state.afterimages ?? []) {
-        const gAlpha = Math.max(0, (ghost.life / ghost.maxLife) * 0.48);
+        const gAlpha = Math.max(0, (ghost.life / ghost.maxLife) * 0.44);
         ctx.save();
         ctx.globalAlpha = gAlpha;
-        ctx.shadowColor = ghost.color;
-        ctx.shadowBlur = 10;
         drawNpcSprite(ctx, state.npcSprites, ghost.spriteKey, ghost.x, ghost.y, ghost.facing, 1.08, ghost.targetH, gAlpha);
         ctx.restore();
       }
@@ -3492,66 +3536,100 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
     ctx.save();
     if (proj.kind === 'bomb') {
       const t = Math.min(1, proj.elapsed / proj.duration);
-      const arcY = Math.sin(t * Math.PI) * 95;
+      const arcY = Math.sin(t * Math.PI) * 98;
       const curX = proj.startX + (proj.targetX - proj.startX) * t;
       const curY = proj.startY + (proj.targetY - proj.startY) * t - arcY;
       const dx = proj.targetX - proj.startX;
-      const dy = proj.targetY - proj.startY - Math.cos(t * Math.PI) * Math.PI * 95;
-      const bVar = proj.id % 7;
-      const isFlash = t > 0.7 && Math.floor(state.time * 22) % 2 === 0;
-      const bombSpriteKey: NpcSpriteKey =
-        bVar === 0
-          ? 'gearRocketFly'
-          : bVar === 1
-          ? isFlash
-            ? 'propBombBarrelFlash'
-            : 'propBombBarrel'
-          : bVar === 2
-          ? isFlash
-            ? 'propBombCartFlash'
-            : 'propBombCart'
-          : bVar === 3
-          ? isFlash
-            ? 'propBombWheelFlash'
-            : 'propBombWheel'
-          : bVar === 4
-          ? 'bombRedStripe'
-          : bVar === 5
-          ? 'bombGoldBand'
-          : 'bombEggTan';
-      const rocketImg = state.npcSprites?.[bombSpriteKey];
-      if (rocketImg && rocketImg.complete && rocketImg.naturalWidth > 0) {
-        const rh = bVar === 0 ? 20 : 28;
+      const dy = proj.targetY - proj.startY - Math.cos(t * Math.PI) * Math.PI * 98;
+      const isRocket = proj.id % 3 === 0;
+      const isFlash = t > 0.68 && Math.floor(state.time * 22) % 2 === 0;
+
+      // Ground drop shadow under airborne bomb so landing depth reads clearly
+      const shScale = 0.55 + (1 - Math.sin(t * Math.PI)) * 0.45;
+      ctx.save();
+      ctx.fillStyle = `rgba(0, 0, 0, ${0.2 + (1 - Math.sin(t * Math.PI)) * 0.22})`;
+      ctx.beginPath();
+      ctx.ellipse(curX, proj.targetY, 13 * shScale, 5.5 * shScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      const rocketImg = isRocket ? state.npcSprites?.gearRocketFly : null;
+      if (isRocket && rocketImg && rocketImg.complete && rocketImg.naturalWidth > 0) {
+        const rh = 24;
         const rw = rocketImg.naturalWidth * (rh / rocketImg.naturalHeight);
         ctx.translate(curX, curY);
-        if (bVar === 0) {
-          const ang = Math.atan2(dy, dx);
-          if (dx >= 0) {
-            ctx.scale(-1, 1);
-            ctx.rotate(-ang);
-          } else {
-            ctx.rotate(ang + Math.PI);
-          }
-          ctx.drawImage(rocketImg, -rw / 2, -rh / 2, rw, rh);
-          ctx.fillStyle = Math.floor(state.time * 24) % 2 === 0 ? '#F97316' : '#FACC15';
-          ctx.beginPath();
-          ctx.arc(rw * 0.52, 0, 3.5, 0, Math.PI * 2);
-          ctx.fill();
+        const ang = Math.atan2(dy, dx);
+        if (dx >= 0) {
+          ctx.scale(-1, 1);
+          ctx.rotate(-ang);
         } else {
-          ctx.rotate(proj.spinAngle * 0.45);
-          ctx.drawImage(rocketImg, -rw / 2, -rh / 2, rw, rh);
+          ctx.rotate(ang + Math.PI);
         }
-      } else {
-        ctx.fillStyle = '#1E293B';
-        ctx.strokeStyle = '#0F172A';
-        ctx.lineWidth = 2;
+        ctx.drawImage(rocketImg, -rw / 2, -rh / 2, rw, rh);
+        // Animated rocket thruster flame
+        const flameR = 4 + Math.sin(state.time * 48) * 1.4;
+        ctx.fillStyle = Math.floor(state.time * 28) % 2 === 0 ? '#F97316' : '#FEF08A';
         ctx.beginPath();
-        ctx.arc(curX, curY, 8, 0, Math.PI * 2);
+        ctx.arc(rw * 0.52, 0, flameR, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Crisp cartoon iron bomb sphere (replaces broken spinning barrels/minecarts/blurry egg PNGs)
+        const r = 12.5;
+        ctx.translate(curX, curY);
+        ctx.rotate(Math.sin(t * Math.PI * 2) * 0.55 + (dx >= 0 ? 1 : -1) * t * 3.8);
+
+        // Dark iron body with warm flash right before detonation
+        const bodyGrad = ctx.createRadialGradient(-r * 0.32, -r * 0.34, r * 0.12, 0, 0, r * 1.05);
+        if (isFlash) {
+          bodyGrad.addColorStop(0, '#FCA5A5');
+          bodyGrad.addColorStop(0.55, '#DC2626');
+          bodyGrad.addColorStop(1, '#7F1D1D');
+        } else {
+          bodyGrad.addColorStop(0, '#64748B');
+          bodyGrad.addColorStop(0.42, '#1E293B');
+          bodyGrad.addColorStop(1, '#020617');
+        }
+        ctx.fillStyle = bodyGrad;
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+
+        // Glossy specular highlight
+        ctx.fillStyle = isFlash ? 'rgba(255,255,255,0.7)' : 'rgba(226,232,240,0.48)';
+        ctx.beginPath();
+        ctx.ellipse(-r * 0.34, -r * 0.36, r * 0.28, r * 0.18, -0.65, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Brass/iron collar band & cap
+        ctx.fillStyle = isFlash ? '#FDE047' : '#D97706';
+        ctx.strokeStyle = '#020617';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-5, -r - 3.5, 10, 6.5, 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Curved fuse rope
+        ctx.strokeStyle = '#E7D8B8';
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, -r - 3);
+        ctx.quadraticCurveTo(4, -r - 10, 9, -r - 8);
+        ctx.stroke();
+
+        // Animated burning spark flare at fuse tip
+        const sparkR = 4.2 + Math.sin(state.time * 42) * 1.4;
         ctx.fillStyle = '#F97316';
         ctx.beginPath();
-        ctx.arc(curX + 4, curY - 7, 3, 0, Math.PI * 2);
+        ctx.arc(9.5, -r - 8, sparkR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.arc(9.5, -r - 8, sparkR * 0.55, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (proj.kind === 'magic_orb') {
