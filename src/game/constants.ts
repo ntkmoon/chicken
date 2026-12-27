@@ -1140,59 +1140,70 @@ export const DEFAULT_SAVE: PlayerSaveData = {
 
 const SAVE_STORAGE_KEY = 'chicken_revolution_warrior_save_v1';
 
-export function loadSaveData(): PlayerSaveData {
-  try {
-    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
-    if (!raw) {
-      return {
-        ...DEFAULT_SAVE,
-        upgrades: { ...DEFAULT_SAVE.upgrades },
-        unlockedWeapons: [...DEFAULT_SAVE.unlockedWeapons],
-        unlockedHelmets: [...DEFAULT_SAVE.unlockedHelmets],
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<PlayerSaveData>;
-    const unlockedWeapons =
-      Array.isArray(parsed.unlockedWeapons) && parsed.unlockedWeapons.length > 0
-        ? Array.from(new Set(['iron_dagger', ...parsed.unlockedWeapons]))
-        : ['iron_dagger'];
-    const equippedWeaponId =
-      typeof parsed.equippedWeaponId === 'string' && unlockedWeapons.includes(parsed.equippedWeaponId)
-        ? parsed.equippedWeaponId
-        : 'iron_dagger';
-    const unlockedHelmets =
-      Array.isArray(parsed.unlockedHelmets) && parsed.unlockedHelmets.length > 0
-        ? Array.from(new Set(['helm_winged_blue', ...parsed.unlockedHelmets]))
-        : ['helm_winged_blue'];
-    const equippedHelmetId =
-      typeof parsed.equippedHelmetId === 'string' && unlockedHelmets.includes(parsed.equippedHelmetId)
-        ? parsed.equippedHelmetId
-        : 'helm_winged_blue';
-
-    return {
-      ...DEFAULT_SAVE,
-      ...parsed,
-      upgrades: {
-        ...DEFAULT_SAVE.upgrades,
-        ...(parsed.upgrades || {}),
-      },
-      unlockedCostumes:
-        Array.isArray(parsed.unlockedCostumes) && parsed.unlockedCostumes.length > 0
-          ? parsed.unlockedCostumes
-          : ['warrior'],
-      unlockedWeapons,
-      equippedWeaponId,
-      unlockedHelmets,
-      equippedHelmetId,
-      clearedStages: Array.isArray(parsed.clearedStages) ? parsed.clearedStages : [],
-    };
-  } catch {
+export function sanitizeSaveData(parsed: Partial<PlayerSaveData> | null | undefined): PlayerSaveData {
+  if (!parsed || typeof parsed !== 'object') {
     return {
       ...DEFAULT_SAVE,
       upgrades: { ...DEFAULT_SAVE.upgrades },
       unlockedWeapons: [...DEFAULT_SAVE.unlockedWeapons],
       unlockedHelmets: [...DEFAULT_SAVE.unlockedHelmets],
     };
+  }
+  const unlockedWeapons =
+    Array.isArray(parsed.unlockedWeapons) && parsed.unlockedWeapons.length > 0
+      ? Array.from(new Set(['iron_dagger', ...parsed.unlockedWeapons.filter((w) => typeof w === 'string')]))
+      : ['iron_dagger'];
+  const equippedWeaponId =
+    typeof parsed.equippedWeaponId === 'string' && unlockedWeapons.includes(parsed.equippedWeaponId)
+      ? parsed.equippedWeaponId
+      : 'iron_dagger';
+  const unlockedHelmets =
+    Array.isArray(parsed.unlockedHelmets) && parsed.unlockedHelmets.length > 0
+      ? Array.from(new Set(['helm_winged_blue', ...parsed.unlockedHelmets.filter((h) => typeof h === 'string')]))
+      : ['helm_winged_blue'];
+  const equippedHelmetId =
+    typeof parsed.equippedHelmetId === 'string' && unlockedHelmets.includes(parsed.equippedHelmetId)
+      ? parsed.equippedHelmetId
+      : 'helm_winged_blue';
+  const highestUnlockedStage =
+    typeof parsed.highestUnlockedStage === 'number' && Number.isFinite(parsed.highestUnlockedStage)
+      ? Math.max(1, Math.min(MAX_STAGE, Math.floor(parsed.highestUnlockedStage)))
+      : 1;
+  const gold =
+    typeof parsed.gold === 'number' && Number.isFinite(parsed.gold)
+      ? Math.max(0, Math.floor(parsed.gold))
+      : 0;
+
+  return {
+    ...DEFAULT_SAVE,
+    ...parsed,
+    gold,
+    highestUnlockedStage,
+    upgrades: {
+      ...DEFAULT_SAVE.upgrades,
+      ...(parsed.upgrades && typeof parsed.upgrades === 'object' ? parsed.upgrades : {}),
+    },
+    unlockedCostumes:
+      Array.isArray(parsed.unlockedCostumes) && parsed.unlockedCostumes.length > 0
+        ? parsed.unlockedCostumes
+        : ['warrior'],
+    unlockedWeapons,
+    equippedWeaponId,
+    unlockedHelmets,
+    equippedHelmetId,
+    clearedStages: Array.isArray(parsed.clearedStages)
+      ? parsed.clearedStages.filter((n) => typeof n === 'number' && Number.isFinite(n))
+      : [],
+  };
+}
+
+export function loadSaveData(): PlayerSaveData {
+  try {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return sanitizeSaveData(null);
+    return sanitizeSaveData(JSON.parse(raw) as Partial<PlayerSaveData>);
+  } catch {
+    return sanitizeSaveData(null);
   }
 }
 
@@ -1201,6 +1212,46 @@ export function persistSaveData(data: PlayerSaveData): void {
     localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(data));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+const SAVE_CODE_PREFIX = 'CRW1:';
+
+export function exportSaveCode(data: PlayerSaveData): string {
+  const json = JSON.stringify(data);
+  const bytes = new TextEncoder().encode(json);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return SAVE_CODE_PREFIX + btoa(binary);
+}
+
+export function importSaveCode(input: string): PlayerSaveData | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  try {
+    let jsonText = trimmed;
+    if (trimmed.startsWith(SAVE_CODE_PREFIX)) {
+      const binary = atob(trimmed.slice(SAVE_CODE_PREFIX.length).replace(/\s+/g, ''));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      jsonText = new TextDecoder().decode(bytes);
+    }
+    const parsed = JSON.parse(jsonText) as Partial<PlayerSaveData>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (
+      typeof parsed.gold !== 'number' &&
+      typeof parsed.highestUnlockedStage !== 'number' &&
+      !parsed.upgrades
+    ) {
+      return null;
+    }
+    return sanitizeSaveData(parsed);
+  } catch {
+    return null;
   }
 }
 

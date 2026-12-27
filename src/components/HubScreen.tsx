@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Gamepad2, Infinity as InfinityIcon, Users } from 'lucide-react';
+import { Database, Gamepad2, Infinity as InfinityIcon, Users } from 'lucide-react';
 import {
   COSTUME_MAP,
   COSTUMES,
@@ -12,6 +12,7 @@ import { PlayerSaveData, UpgradeDef, UpgradeKey } from '../game/types';
 import { getEquippedHelmetDef } from '../game/helmets';
 import { getEquippedWeaponDef } from '../game/weapons';
 import { RoosterPreview } from './RoosterPreview';
+import { SaveBackupModal } from './SaveBackupModal';
 import { SpriteNumber } from './SpriteDigits';
 
 interface HubScreenProps {
@@ -22,6 +23,7 @@ interface HubScreenProps {
   onStartEndless: () => void;
   onOpenCoop: () => void;
   onClaimGift: (amount: number) => void;
+  onImportSave: (data: PlayerSaveData) => void;
   onCloseToTitle: () => void;
 }
 
@@ -37,10 +39,12 @@ export function HubScreen({
   onStartEndless,
   onOpenCoop,
   onClaimGift,
+  onImportSave,
   onCloseToTitle,
 }: HubScreenProps) {
   const [selectedUpgrade, setSelectedUpgrade] = useState<UpgradeDef | null>(null);
   const [showModesModal, setShowModesModal] = useState(false);
+  const [showBackupModal, setShowBackupModal] = useState(false);
 
   const equipped = COSTUME_MAP[saveData.equippedCostume] || COSTUMES[0];
 
@@ -56,6 +60,23 @@ export function HubScreen({
         alt=""
         className="absolute inset-0 w-full h-full object-cover opacity-20 blur-[2px] pointer-events-none"
       />
+
+      <button
+        type="button"
+        onClick={() => {
+          sound.dodge();
+          setShowBackupModal(true);
+        }}
+        className="absolute top-2 left-2 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0c111a]/90 hover:bg-slate-800 border border-slate-700 text-amber-200 text-[11px] font-bold shadow-lg cursor-pointer"
+        style={{
+          top: 'max(8px, env(safe-area-inset-top, 0px))',
+          left: 'max(8px, env(safe-area-inset-left, 0px))',
+        }}
+        title="Sao lưu / Khôi phục tiến độ chơi"
+      >
+        <Database className="w-3.5 h-3.5 shrink-0" />
+        <span className="hidden sm:inline">Dữ liệu</span>
+      </button>
 
       <div
         className="relative z-10 w-full max-w-[min(1040px,calc(100vw-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px)-16px),calc((100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-24px)*1.5))]"
@@ -384,6 +405,14 @@ export function HubScreen({
             </div>
           </div>
         </div>
+      )}
+
+      {showBackupModal && (
+        <SaveBackupModal
+          saveData={saveData}
+          onImport={onImportSave}
+          onClose={() => setShowBackupModal(false)}
+        />
       )}
     </div>
   );

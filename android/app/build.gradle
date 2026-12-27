@@ -1,5 +1,24 @@
 apply plugin: 'com.android.application'
 
+def envOrProp = { String key, String fallback = null ->
+    def v = System.getenv(key)
+    if (v != null && !v.trim().isEmpty()) return v.trim()
+    if (project.hasProperty(key)) {
+        def p = project.property(key)?.toString()?.trim()
+        if (p) return p
+    }
+    return fallback
+}
+
+def customStoreFile = envOrProp('SIGNING_STORE_FILE')
+def customStorePass = envOrProp('SIGNING_STORE_PASSWORD')
+def customKeyAlias = envOrProp('SIGNING_KEY_ALIAS')
+def customKeyPass = envOrProp('SIGNING_KEY_PASSWORD', customStorePass)
+def hasCustomSigning = customStoreFile && file(customStoreFile).exists() && customStorePass && customKeyAlias
+
+def resolvedVersionCode = (envOrProp('VERSION_CODE', '101')).toInteger()
+def resolvedVersionName = envOrProp('VERSION_NAME', '1.0.1')
+
 android {
     namespace = "com.chickenrevolution.warrior"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +26,8 @@ android {
         applicationId "com.chickenrevolution.warrior"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +35,28 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasCustomSigning) {
+            persistent {
+                storeFile file(customStoreFile)
+                storePassword customStorePass
+                keyAlias customKeyAlias
+                keyPassword customKeyPass
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (hasCustomSigning) {
+                signingConfig signingConfigs.persistent
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasCustomSigning) {
+                signingConfig signingConfigs.persistent
+            }
         }
     }
 }

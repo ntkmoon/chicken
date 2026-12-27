@@ -256,6 +256,11 @@ export default function App() {
     setShowOptions(false);
   }, []);
 
+  const handleImportSave = useCallback((imported: PlayerSaveData) => {
+    setSaveData(imported);
+    setActiveStage(imported.highestUnlockedStage);
+  }, []);
+
   if (screen === 'COOP_LOBBY') {
     return (
       <CoopLobby
@@ -403,6 +408,7 @@ export default function App() {
           setScreen('COOP_LOBBY');
         }}
         onClaimGift={handleClaimGift}
+        onImportSave={handleImportSave}
         onCloseToTitle={() => setScreen('TITLE')}
       />
     );

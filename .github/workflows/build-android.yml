@@ -93,12 +93,43 @@ jobs:
           npm run build
           npx cap sync android
 
+      - name: Prepare persistent signing key & auto version
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          NEXT_CODE=$((100 + GITHUB_RUN_NUMBER))
+          echo "VERSION_CODE=$NEXT_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "Build version: 1.0.${GITHUB_RUN_NUMBER} (versionCode=$NEXT_CODE)"
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/crw-signing.jks"
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+            echo "SIGNING_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "SIGNING_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "Persistent signing keystore loaded."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set yet. This APK uses a temporary debug key and future updates will conflict until Secrets are added (see ANDROID_BUILD.md)."
+          fi
+
       - name: Build Debug APK with Gradle
         working-directory: android
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/crw-signing.jks"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
