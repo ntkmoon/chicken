@@ -11,6 +11,73 @@ import {
   resolveEnemyArsenalGear,
 } from './weapons';
 
+// Fast cached white-flash silhouettes — completely eliminates GPU-stalling ctx.filter readbacks on Android WebView
+const whiteSilhouetteCache = new Map<HTMLImageElement, HTMLCanvasElement>();
+const MAX_WHITE_CACHE = 96;
+
+function getWhiteSilhouette(img: HTMLImageElement): HTMLCanvasElement | null {
+  if (!img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) return null;
+  let cached = whiteSilhouetteCache.get(img);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return null;
+  if (whiteSilhouetteCache.size >= MAX_WHITE_CACHE) {
+    const firstKey = whiteSilhouetteCache.keys().next().value;
+    if (firstKey) whiteSilhouetteCache.delete(firstKey);
+  }
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const octx = c.getContext('2d');
+  if (!octx) return null;
+  octx.drawImage(img, 0, 0);
+  octx.globalCompositeOperation = 'source-in';
+  octx.fillStyle = '#FFFFFF';
+  octx.fillRect(0, 0, c.width, c.height);
+  whiteSilhouetteCache.set(img, c);
+  return c;
+}
+
+// Cached background gradients keyed by canvas context & padX so zero gradients are allocated per frame
+let cachedBgCtx: CanvasRenderingContext2D | null = null;
+let cachedBgPadX = -1;
+let cachedSkyGrad: CanvasGradient | null = null;
+let cachedFloorScrim: CanvasGradient | null = null;
+let cachedLeftWingGrad: CanvasGradient | null = null;
+let cachedRightWingGrad: CanvasGradient | null = null;
+
+function ensureBgGradients(ctx: CanvasRenderingContext2D, padX: number) {
+  if (cachedBgCtx === ctx && Math.abs(cachedBgPadX - padX) < 1 && cachedSkyGrad && cachedFloorScrim) {
+    return;
+  }
+  cachedBgCtx = ctx;
+  cachedBgPadX = padX;
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
+  skyGrad.addColorStop(0, '#0f172a');
+  skyGrad.addColorStop(0.45, '#1e293b');
+  skyGrad.addColorStop(1, '#111418');
+  cachedSkyGrad = skyGrad;
+
+  const floorScrim = ctx.createLinearGradient(0, FLOOR_MIN_Y - 20, 0, CANVAS_HEIGHT);
+  floorScrim.addColorStop(0, 'rgba(10, 12, 16, 0.02)');
+  floorScrim.addColorStop(1, 'rgba(10, 12, 16, 0.22)');
+  cachedFloorScrim = floorScrim;
+
+  if (padX > 8) {
+    const lg = ctx.createLinearGradient(-padX, 0, 0, 0);
+    lg.addColorStop(0, 'rgba(6, 10, 18, 0.34)');
+    lg.addColorStop(1, 'rgba(6, 10, 18, 0)');
+    cachedLeftWingGrad = lg;
+
+    const rg = ctx.createLinearGradient(CANVAS_WIDTH, 0, CANVAS_WIDTH + padX, 0);
+    rg.addColorStop(0, 'rgba(6, 10, 18, 0)');
+    rg.addColorStop(1, 'rgba(6, 10, 18, 0.34)');
+    cachedRightWingGrad = rg;
+  } else {
+    cachedLeftWingGrad = null;
+    cachedRightWingGrad = null;
+  }
+}
+
 function drawEllipseShadow(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, alpha = 0.36) {
   ctx.save();
   ctx.fillStyle = `rgba(10, 12, 16, ${alpha})`;
@@ -611,10 +678,22 @@ function drawNpcSpriteWithFlash(
   if (!hitFlash) {
     return drawNpcSprite(ctx, npcSprites, key, x, y, facing, scale, targetHeight, alpha, offsetY);
   }
-  ctx.save();
-  ctx.filter = 'brightness(2.2) contrast(1.15)';
   const ok = drawNpcSprite(ctx, npcSprites, key, x, y, facing, scale, targetHeight, alpha, offsetY);
-  ctx.restore();
+  if (ok) {
+    const img = npcSprites?.[key];
+    const white = img ? getWhiteSilhouette(img) : null;
+    if (white) {
+      const drawScale = (targetHeight / white.height) * scale;
+      const w = white.width * drawScale;
+      const h = white.height * drawScale;
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.78;
+      ctx.translate(x, y + offsetY);
+      ctx.scale(-facing, 1);
+      ctx.drawImage(white, -w / 2, -h, w, h);
+      ctx.restore();
+    }
+  }
   return ok;
 }
 
@@ -892,9 +971,6 @@ function drawPlayerCostumeHelmet(
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(-facing * scale, scale);
-  if (hitFlash) {
-    ctx.filter = 'brightness(2.2) contrast(1.2)';
-  }
   drawGearPiece(
     ctx,
     hImg,
@@ -908,6 +984,25 @@ function drawPlayerCostumeHelmet(
     rotOffset,
     flipX
   );
+  if (hitFlash) {
+    const white = getWhiteSilhouette(hImg);
+    if (white) {
+      ctx.globalAlpha = 0.72;
+      drawGearPiece(
+        ctx,
+        white as unknown as HTMLImageElement,
+        anchors.headX,
+        anchors.headY,
+        targetH,
+        'bottom',
+        anchors.headRot,
+        offsetX,
+        offsetY,
+        rotOffset,
+        flipX
+      );
+    }
+  }
   ctx.restore();
 }
 
@@ -1011,13 +1106,17 @@ function drawRealRoosterArmOverlay(
   ctx.beginPath();
   ctx.rect(x0 * scale * s, y0 * scale * s, (x1 - x0) * scale * s, (y1 - y0) * scale * s);
   ctx.clip();
-  if (hitFlash) {
-    ctx.filter = 'brightness(2.2) contrast(1.15)';
-  }
   const drawScale = (targetHeight / img.naturalHeight) * scale;
   const w = img.naturalWidth * drawScale;
   const h = img.naturalHeight * drawScale;
   ctx.drawImage(img, -w / 2, -h, w, h);
+  if (hitFlash) {
+    const white = getWhiteSilhouette(img);
+    if (white) {
+      ctx.globalAlpha = 0.75;
+      ctx.drawImage(white, -w / 2, -h, w, h);
+    }
+  }
   ctx.restore();
 }
 
@@ -1101,13 +1200,9 @@ function drawPlayerArsenalWeaponOverlay(
     // while player coordinate space faces RIGHT (+X).
     ctx.scale(-1, 1);
 
-    if (isBlueStrike || isSwingingActive) {
-      ctx.save();
-      ctx.shadowColor = trailColor;
-      ctx.shadowBlur = isBlueStrike ? 14 : 6;
-      drawShape();
-      ctx.restore();
-    } else {
+    drawShape();
+    if (isBlueStrike) {
+      ctx.globalAlpha = alpha * 0.42;
       drawShape();
     }
     ctx.restore();
@@ -1193,9 +1288,8 @@ function drawEnemyEquipmentOverlay(
   ctx.save();
   ctx.translate(e.x, e.y);
   ctx.scale(-e.facing * poseScale, poseScale);
-  if (hitFlash) {
-    ctx.filter = 'brightness(2.0) contrast(1.1)';
-  }
+  // Skip expensive ctx.filter readbacks on hitFlash (body sprite already renders crisp white silhouette flash)
+  void hitFlash;
 
   // Helmet on 'all', 'front', or 'gear_front' (drawn AFTER the arm overlay so it stays cleanly on top)
   if (layer === 'all' || layer === 'front' || layer === 'gear_front') {
@@ -1616,7 +1710,7 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
   const fullLeft = -padX;
   const fullWidth = CANVAS_WIDTH + padX * 2;
   ctx.save();
-  ctx.clearRect(fullLeft - 24, -24, fullWidth + 48, CANVAS_HEIGHT + 48);
+  ensureBgGradients(ctx, padX);
 
   if (state.screenShake > 0) {
     const dx = (Math.random() - 0.5) * state.screenShake * 12;
@@ -1626,11 +1720,7 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
 
   // 1. Two-layer original game background (Sky/Parallax + Ground Battle Road)
   // On wide phones (viewPadX > 0), mirror-tile seamlessly across both side wings with zero black bars!
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-  skyGrad.addColorStop(0, '#0f172a');
-  skyGrad.addColorStop(0.45, '#1e293b');
-  skyGrad.addColorStop(1, '#111418');
-  ctx.fillStyle = skyGrad;
+  ctx.fillStyle = cachedSkyGrad ?? '#111418';
   ctx.fillRect(fullLeft - 24, -24, fullWidth + 48, CANVAS_HEIGHT + 48);
 
   const drawWideLayer = (
@@ -1664,17 +1754,11 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
   drawWideLayer(state.groundImage, 120, CANVAS_HEIGHT - 108, CANVAS_WIDTH + 52);
 
   // Subtle soft vignette on far extended side wings to keep focus on the main 960px combat zone
-  if (padX > 8) {
-    const leftWingGrad = ctx.createLinearGradient(fullLeft, 0, 0, 0);
-    leftWingGrad.addColorStop(0, 'rgba(6, 10, 18, 0.34)');
-    leftWingGrad.addColorStop(1, 'rgba(6, 10, 18, 0)');
-    ctx.fillStyle = leftWingGrad;
+  if (padX > 8 && cachedLeftWingGrad && cachedRightWingGrad) {
+    ctx.fillStyle = cachedLeftWingGrad;
     ctx.fillRect(fullLeft - 24, -24, padX + 24, CANVAS_HEIGHT + 48);
 
-    const rightWingGrad = ctx.createLinearGradient(CANVAS_WIDTH, 0, CANVAS_WIDTH + padX, 0);
-    rightWingGrad.addColorStop(0, 'rgba(6, 10, 18, 0)');
-    rightWingGrad.addColorStop(1, 'rgba(6, 10, 18, 0.34)');
-    ctx.fillStyle = rightWingGrad;
+    ctx.fillStyle = cachedRightWingGrad;
     ctx.fillRect(CANVAS_WIDTH, -24, padX + 24, CANVAS_HEIGHT + 48);
   }
 
@@ -1683,10 +1767,7 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
     ctx.fillStyle = state.tintColor;
     ctx.fillRect(fullLeft - 24, -24, fullWidth + 48, CANVAS_HEIGHT + 48);
   }
-  const floorScrim = ctx.createLinearGradient(0, FLOOR_MIN_Y - 20, 0, CANVAS_HEIGHT);
-  floorScrim.addColorStop(0, 'rgba(10, 12, 16, 0.02)');
-  floorScrim.addColorStop(1, 'rgba(10, 12, 16, 0.22)');
-  ctx.fillStyle = floorScrim;
+  ctx.fillStyle = cachedFloorScrim ?? 'rgba(10, 12, 16, 0.12)';
   ctx.fillRect(fullLeft - 24, FLOOR_MIN_Y - 20, fullWidth + 48, CANVAS_HEIGHT - (FLOOR_MIN_Y - 20) + 24);
 
   // 1b. Ground Cracks, Lightning Scorch Cracks & Burn Craters (npc_1473..1474, npc_1501..1508)
@@ -3326,11 +3407,7 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
         const dh = s.radius * 1.56;
         const dw = frameImg.naturalWidth * (dh / frameImg.naturalHeight);
         const spinTint = s.accentColor ?? (s.isBlue ? '#38BDF8' : '#F59E0B');
-        ctx.save();
-        ctx.shadowColor = spinTint;
-        ctx.shadowBlur = 12;
         ctx.drawImage(frameImg, -dw / 2, -dh * 0.58 + 20, dw, dh);
-        ctx.restore();
         ctx.save();
         ctx.strokeStyle = spinTint;
         ctx.globalAlpha *= 0.62;
@@ -3578,24 +3655,18 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
         ctx.translate(curX, curY);
         ctx.rotate(Math.sin(t * Math.PI * 2) * 0.55 + (dx >= 0 ? 1 : -1) * t * 3.8);
 
-        // Dark iron body with warm flash right before detonation
-        const bodyGrad = ctx.createRadialGradient(-r * 0.32, -r * 0.34, r * 0.12, 0, 0, r * 1.05);
-        if (isFlash) {
-          bodyGrad.addColorStop(0, '#FCA5A5');
-          bodyGrad.addColorStop(0.55, '#DC2626');
-          bodyGrad.addColorStop(1, '#7F1D1D');
-        } else {
-          bodyGrad.addColorStop(0, '#64748B');
-          bodyGrad.addColorStop(0.42, '#1E293B');
-          bodyGrad.addColorStop(1, '#020617');
-        }
-        ctx.fillStyle = bodyGrad;
+        // Dark iron body with warm flash right before detonation (flat layered shading, zero gradient allocation)
+        ctx.fillStyle = isFlash ? '#DC2626' : '#1E293B';
         ctx.strokeStyle = '#020617';
         ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.fillStyle = isFlash ? '#FCA5A5' : '#475569';
+        ctx.beginPath();
+        ctx.arc(-r * 0.22, -r * 0.22, r * 0.56, 0, Math.PI * 2);
+        ctx.fill();
 
         // Glossy specular highlight
         ctx.fillStyle = isFlash ? 'rgba(255,255,255,0.7)' : 'rgba(226,232,240,0.48)';
@@ -3676,8 +3747,6 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
         const sImg = state.arsenalSprites?.[sVariant] ?? state.npcSprites?.projShurikenBlur;
         if (sImg && sImg.complete && sImg.naturalWidth > 0) {
           const size = 24;
-          ctx.shadowColor = sVariant === 'shurikenGold' ? '#FACC15' : sVariant === 'shurikenRed' ? '#F43F5E' : '#C084FC';
-          ctx.shadowBlur = 8;
           ctx.drawImage(sImg, -size / 2, -size / 2, size, size);
         } else {
           ctx.fillStyle = '#E2E8F0';
@@ -3732,8 +3801,6 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
           const h = vm.h;
           const w = pImg.naturalWidth * (h / pImg.naturalHeight);
           ctx.save();
-          ctx.shadowColor = glowColor;
-          ctx.shadowBlur = 10;
           ctx.scale(-1, 1);
           ctx.drawImage(pImg, -w * 0.52, -h / 2, w, h);
           ctx.restore();
@@ -3753,8 +3820,6 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
           const h = proj.isBlue ? 21 : 17;
           const w = wImg.naturalWidth * (h / wImg.naturalHeight);
           ctx.save();
-          ctx.shadowColor = glowColor;
-          ctx.shadowBlur = proj.isBlue ? 16 : 8;
           // Atlas weapon sprites point LEFT (-X), so flip to point forward (+X along flight)
           ctx.scale(-1, 1);
           ctx.drawImage(wImg, -w * 0.52, -h / 2, w, h);
@@ -3801,8 +3866,6 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
           const w = lImg.naturalWidth * (h / lImg.naturalHeight);
           ctx.save();
           ctx.scale(-1, 1);
-          ctx.shadowColor = waveCol;
-          ctx.shadowBlur = 12;
           ctx.drawImage(lImg, -w * 0.72, -h / 2, w, h);
           ctx.restore();
         } else {
@@ -3822,8 +3885,6 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
           const w = hImg.naturalWidth * (h / hImg.naturalHeight);
           ctx.save();
           ctx.scale(-1, 1);
-          ctx.shadowColor = '#F97316';
-          ctx.shadowBlur = 12;
           ctx.drawImage(hImg, -w * 0.55, -h * 0.62, w, h);
           ctx.restore();
         } else {
@@ -3834,8 +3895,6 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
           ctx.stroke();
         }
       } else if (proj.waveStyle === 'dagger') {
-        ctx.shadowColor = waveCol;
-        ctx.shadowBlur = 12;
         ctx.fillStyle = waveCol;
         ctx.beginPath();
         ctx.moveTo(30, 0);
@@ -3853,10 +3912,15 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
         ctx.closePath();
         ctx.fill();
       } else {
-        // Sword crescent wave traveling horizontally forward
-        ctx.shadowColor = waveCol;
-        ctx.shadowBlur = 14;
+        // Sword crescent wave traveling horizontally forward (layered outer glow stroke, zero shadowBlur)
         ctx.strokeStyle = waveCol;
+        ctx.globalAlpha = fade * 0.36;
+        ctx.lineWidth = 18;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-16, 0, 38, -0.95, 0.95);
+        ctx.stroke();
+        ctx.globalAlpha = fade;
         ctx.lineWidth = 10;
         ctx.lineCap = 'round';
         ctx.beginPath();
@@ -3872,15 +3936,15 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
     ctx.restore();
   }
 
-  // 8. Particles
-  for (const pt of state.particles) {
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-    ctx.fillStyle = pt.color;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+  // 8. Particles (fast loop — avoids per-particle save/restore allocations)
+  if (state.particles.length > 0) {
+    for (let i = 0; i < state.particles.length; i++) {
+      const pt = state.particles[i];
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(pt.x - pt.size * 0.8, pt.y - pt.size * 0.8, pt.size * 1.6, pt.size * 1.6);
+    }
+    ctx.globalAlpha = 1;
   }
 
   // 9. Floating combat text (use chunky white-outlined sprite digits for pure hit damage numbers)
@@ -3969,7 +4033,6 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
   for (const fb of state.featherBursts) {
     const prog = Math.max(0, Math.min(1, 1 - fb.life / fb.maxLife));
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
     ctx.translate(fb.x, fb.y);
     ctx.scale(fb.flip, 1);
 
@@ -4028,7 +4091,6 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
     const radius = rw.startRadius + (rw.endRadius - rw.startRadius) * prog;
     const alpha = Math.max(0, (1 - prog) * 0.85);
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = alpha;
     if (ringImg && ringImg.complete && ringImg.naturalWidth > 0) {
       const rx = radius * 2;

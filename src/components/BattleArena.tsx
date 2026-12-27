@@ -270,13 +270,17 @@ export function BattleArena({
       const cssW = Math.max(1, parent?.clientWidth || window.innerWidth || CANVAS_WIDTH);
       const cssH = Math.max(1, parent?.clientHeight || window.innerHeight || CANVAS_HEIGHT);
       const rawDpr = window.devicePixelRatio || 1;
-      // Cap DPR sensibly on mobile WebView to prevent GPU stalls & sluggish movement
-      canvasDpr = isTouchModeRef.current ? Math.min(1.65, Math.max(1, rawDpr)) : Math.min(2, Math.max(1, rawDpr));
+      // Keep DPR lean on Android WebView so full-screen canvas stays locked near 60 FPS
+      canvasDpr = isTouchModeRef.current ? Math.min(1.25, Math.max(1, rawDpr)) : Math.min(1.75, Math.max(1, rawDpr));
       const targetW = Math.round(cssW * canvasDpr);
       const targetH = Math.round(cssH * canvasDpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
+      }
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) {
+        ctx.imageSmoothingQuality = isTouchModeRef.current ? 'low' : 'medium';
       }
 
       if (isTouchPortraitRef.current) {
@@ -545,6 +549,7 @@ export function BattleArena({
     let shurikenRainTimer = 0;
 
     function addText(x: number, y: number, text: string, color: string, size = 15) {
+      if (texts.length >= 22) texts.shift();
       texts.push({ x, y, vy: -42, text, color, size, life: 0.95, maxLife: 0.95 });
     }
 
@@ -559,7 +564,9 @@ export function BattleArena({
     }
 
     function addParticles(x: number, y: number, color: string, count: number, speed = 130) {
-      for (let i = 0; i < count; i++) {
+      const n = isTouchModeRef.current ? Math.max(1, Math.ceil(count * 0.6)) : count;
+      for (let i = 0; i < n; i++) {
+        if (particles.length >= 65) particles.shift();
         const ang = Math.random() * Math.PI * 2;
         const sp = (0.3 + Math.random() * 0.7) * speed;
         particles.push({
@@ -569,8 +576,8 @@ export function BattleArena({
           vy: Math.sin(ang) * sp - 30,
           size: 2.5 + Math.random() * 3.5,
           color,
-          life: 0.35 + Math.random() * 0.35,
-          maxLife: 0.7,
+          life: 0.32 + Math.random() * 0.28,
+          maxLife: 0.6,
           gravity: 260,
         });
       }
@@ -582,9 +589,10 @@ export function BattleArena({
       scale = 1,
       variant: 'cyan' | 'purple' = 'cyan'
     ) {
+      if (lightningBolts.length >= 8) lightningBolts.shift();
       lightningBolts.push({ x, y, life: 0.34, maxLife: 0.34, scale, variant });
       addGroundCrack(x, y, 'bolt', scale * 0.92);
-      addParticles(x, y - 16, variant === 'purple' ? '#C084FC' : '#38BDF8', 10, 175);
+      addParticles(x, y - 16, variant === 'purple' ? '#C084FC' : '#38BDF8', 8, 175);
     }
 
     function addGroundCrack(
@@ -594,8 +602,8 @@ export function BattleArena({
       scale = 1,
       variant?: 0 | 1
     ) {
-      const life = kind === 'scorch' ? 4.2 : kind === 'bolt' ? 2.4 : 2.8;
-      if (groundCracks.length > 26) groundCracks.shift();
+      const life = kind === 'scorch' ? 3.8 : kind === 'bolt' ? 2.2 : 2.5;
+      if (groundCracks.length >= 16) groundCracks.shift();
       groundCracks.push({
         x,
         y,
@@ -613,6 +621,7 @@ export function BattleArena({
       color: MagicImpactEffect['color'],
       scale = 1
     ) {
+      if (magicImpacts.length >= 12) magicImpacts.shift();
       const life = color === 'cyan_star' || color === 'white_nova' ? 0.24 : 0.36;
       magicImpacts.push({ x, y, scale, color, life, maxLife: life });
     }
@@ -712,16 +721,18 @@ export function BattleArena({
       const maxLife =
         kind === 'shock' || kind === 'burn' ? 1.1 : kind === 'shatter' ? 0.55 : 0.85;
       const variant = (Math.floor(Math.random() * 3) as 0 | 1 | 2);
+      if (corpses.length >= 12) corpses.shift();
       corpses.push({ kind, variant, x, y, vx, facing, scale, life: maxLife, maxLife });
     }
 
     function addFeatherBurst(x: number, y: number, scale = 1, withStarburst = true) {
+      if (featherBursts.length >= 14) featherBursts.shift();
       featherBursts.push({
         x,
         y,
         scale,
-        life: 0.36,
-        maxLife: 0.36,
+        life: 0.34,
+        maxLife: 0.34,
         withStarburst,
         flip: Math.random() > 0.5 ? 1 : -1,
       });
@@ -735,6 +746,7 @@ export function BattleArena({
       colorTint: 'blue' | 'gold' | 'white' = 'white',
       duration = 0.28
     ) {
+      if (ringWaves.length >= 12) ringWaves.shift();
       ringWaves.push({
         x,
         y,
@@ -747,6 +759,7 @@ export function BattleArena({
     }
 
     function addEggHatch(x: number, y: number, facing: 1 | -1, scale = 1) {
+      if (eggHatches.length >= 10) eggHatches.shift();
       eggHatches.push({
         x,
         y,
@@ -765,6 +778,7 @@ export function BattleArena({
       duration = 0.76,
       variant: 0 | 1 | 2 | 3 | 4 = 0
     ) {
+      if (parachuteDrops.length >= 10) parachuteDrops.shift();
       parachuteDrops.push({
         x,
         y,
@@ -783,14 +797,15 @@ export function BattleArena({
       kind: 'crown' | 'skid' | 'geyser' = 'crown',
       facing: 1 | -1 = 1
     ) {
+      if (dustSplashes.length >= 12) dustSplashes.shift();
       dustSplashes.push({
         x,
         y,
         scale,
         kind,
         facing,
-        life: kind === 'geyser' ? 0.62 : 0.50,
-        maxLife: kind === 'geyser' ? 0.62 : 0.50,
+        life: kind === 'geyser' ? 0.56 : 0.45,
+        maxLife: kind === 'geyser' ? 0.56 : 0.45,
       });
     }
 
@@ -800,6 +815,7 @@ export function BattleArena({
       scale = 1,
       variant?: ExplosionEffect['variant']
     ) {
+      if (explosions.length >= 8) explosions.shift();
       const variants: ExplosionEffect['variant'][] = ['A', 'B', 'C', 'D'];
       const chosen = variant ?? variants[Math.floor(Math.random() * variants.length)];
       explosions.push({
@@ -807,18 +823,19 @@ export function BattleArena({
         x,
         y,
         scale,
-        life: 0.48,
-        maxLife: 0.48,
+        life: 0.46,
+        maxLife: 0.46,
       });
     }
 
     function addRedShockwave(x: number, y: number, scale = 1, withBurst = true) {
+      if (redShockwaves.length >= 8) redShockwaves.shift();
       redShockwaves.push({
         x,
         y,
         scale,
-        life: 0.34,
-        maxLife: 0.34,
+        life: 0.32,
+        maxLife: 0.32,
         withBurst,
       });
     }
@@ -2376,6 +2393,7 @@ export function BattleArena({
     resetGamepadState();
     let lastTime = performance.now();
     let hudSyncTimer = 0;
+    let lastHudSig = '';
     let rafId = 0;
 
     const tick = (now: number) => {
@@ -2522,6 +2540,7 @@ export function BattleArena({
             afterimageSpawnTimer = 0.032;
             const ghostKey: NpcSpriteKey =
               player.skillAnimKind === 'dash_thrust' ? 'heroLungeThrust' : 'dash2';
+            if (afterimages.length >= 8) afterimages.shift();
             afterimages.push({
               x: player.x,
               y: player.y,
@@ -3709,52 +3728,85 @@ export function BattleArena({
           }
         }
 
-        // Sync HUD ~15Hz
+        // Sync HUD ~10Hz and only trigger React re-render when visible HUD values actually change
         hudSyncTimer -= dt;
         if (hudSyncTimer <= 0) {
-          hudSyncTimer = 0.065;
+          hudSyncTimer = 0.1;
           const priestCount = enemies.filter((e) => e.type === 'priest').length;
-          setHud({
-            hp: player.hp,
-            maxHp: player.maxHp,
-            combo: player.combo,
-            maxCombo: maxComboRun,
-            blueCharge: player.blueChargeMeter,
+          const introPhase: 'ready' | 'go' | null = time < 0.72 ? 'ready' : time < 1.35 ? 'go' : null;
+          const showTapWindow = mode === 'TOURNAMENT' && stage === 1 && kills === 0 && time < 5 ? 1 : 0;
+          const buffsSig = player.buffs.map((b) => `${b.type}:${b.remaining.toFixed(1)}`).join(',');
+          const matesSig = isCoop
+            ? Array.from(remotePlayersMap.values())
+                .map((rm) => `${rm.id}:${Math.round(rm.hp)}:${rm.downed ? 1 : 0}:${Math.round(rm.reviveProgress * 20)}`)
+                .join('|')
+            : '';
+          const sig = [
+            Math.round(player.hp),
+            Math.round(player.maxHp),
+            player.combo,
             kills,
-            totalEnemies: mode === 'TOURNAMENT' ? coopTotalEnemies : kills,
+            mode === 'TOURNAMENT' ? coopTotalEnemies : kills,
             goldEarned,
-            skill1Cd,
-            skill1MaxCd,
-            skill2Cd,
-            skill2MaxCd,
-            dodgeCd: player.dodgeCooldown,
-            activeWeapon: player.activeWeapon,
-            activeWeaponTimer: player.activeWeaponTimer,
-            buffs: [...player.buffs],
-            surgeTriggered,
+            skill1Cd > 0 ? skill1Cd.toFixed(1) : '0',
+            skill2Cd > 0 ? Math.ceil(skill2Cd) : '0',
+            player.dodgeCooldown > 0 ? player.dodgeCooldown.toFixed(1) : '0',
+            player.activeWeapon,
+            player.activeWeaponTimer > 0 ? player.activeWeaponTimer.toFixed(1) : '0',
+            buffsSig,
             endlessWave,
-            bannerText,
-            bannerTone,
+            bannerText ?? '',
             priestCount,
-            introPhase: time < 0.72 ? 'ready' : time < 1.35 ? 'go' : null,
-            elapsedSec: time,
-            downed: localDowned,
-            reviveProgress: localReviveProgress,
-            teammates: isCoop
-              ? Array.from(remotePlayersMap.values())
-                  .sort((a, b) => a.slot - b.slot)
-                  .map((rm) => ({
-                    id: rm.id,
-                    slot: rm.slot,
-                    name: rm.name,
-                    color: rm.color,
-                    hp: rm.hp,
-                    maxHp: rm.maxHp,
-                    downed: rm.downed,
-                    reviveProgress: rm.reviveProgress,
-                  }))
-              : [],
-          });
+            introPhase ?? '',
+            showTapWindow,
+            localDowned ? 1 : 0,
+            Math.round(localReviveProgress * 20),
+            matesSig,
+          ].join('#');
+          if (sig !== lastHudSig) {
+            lastHudSig = sig;
+            setHud({
+              hp: player.hp,
+              maxHp: player.maxHp,
+              combo: player.combo,
+              maxCombo: maxComboRun,
+              blueCharge: player.blueChargeMeter,
+              kills,
+              totalEnemies: mode === 'TOURNAMENT' ? coopTotalEnemies : kills,
+              goldEarned,
+              skill1Cd,
+              skill1MaxCd,
+              skill2Cd,
+              skill2MaxCd,
+              dodgeCd: player.dodgeCooldown,
+              activeWeapon: player.activeWeapon,
+              activeWeaponTimer: player.activeWeaponTimer,
+              buffs: [...player.buffs],
+              surgeTriggered,
+              endlessWave,
+              bannerText,
+              bannerTone,
+              priestCount,
+              introPhase,
+              elapsedSec: time,
+              downed: localDowned,
+              reviveProgress: localReviveProgress,
+              teammates: isCoop
+                ? Array.from(remotePlayersMap.values())
+                    .sort((a, b) => a.slot - b.slot)
+                    .map((rm) => ({
+                      id: rm.id,
+                      slot: rm.slot,
+                      name: rm.name,
+                      color: rm.color,
+                      hp: rm.hp,
+                      maxHp: rm.maxHp,
+                      downed: rm.downed,
+                      reviveProgress: rm.reviveProgress,
+                    }))
+                : [],
+            });
+          }
         }
       }
 
@@ -3937,7 +3989,7 @@ export function BattleArena({
         src={GAME_ASSETS.btnRed}
         alt=""
         draggable={false}
-        className={`relative object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.75)] pointer-events-none will-change-transform ${knobSizeClass}`}
+        className={`relative object-contain pointer-events-none will-change-transform ${knobSizeClass}`}
       />
     </div>
   );
@@ -4014,7 +4066,7 @@ export function BattleArena({
           src={skill1Def.btnBgUrl}
           alt={skill1Def.name}
           draggable={false}
-          className="absolute inset-0 w-full h-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.75)] pointer-events-none"
+          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
         />
         <img
           src={skill1Def.iconUrl}
@@ -4052,7 +4104,7 @@ export function BattleArena({
         src={GAME_ASSETS.btnCircleRed}
         alt="Né"
         draggable={false}
-        className="absolute inset-0 w-full h-full object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.75)] pointer-events-none"
+        className="absolute inset-0 w-full h-full object-contain pointer-events-none"
       />
       <img
         src={GAME_ASSETS.iconDashSword}
@@ -4090,7 +4142,7 @@ export function BattleArena({
           src={GAME_ASSETS.btnAttackYellow}
           alt="Đánh"
           draggable={false}
-          className="absolute inset-0 w-full h-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.8)] pointer-events-none"
+          className="absolute inset-0 w-full h-full object-contain pointer-events-none"
         />
       </button>
     </div>

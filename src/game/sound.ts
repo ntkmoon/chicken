@@ -1,6 +1,8 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private activeVoices = 0;
+  private lastPlayedAt: Record<string, number> = {};
 
   setMuted(muted: boolean) {
     this.muted = muted;
@@ -20,6 +22,15 @@ class SoundEngine {
     return this.ctx;
   }
 
+  private canPlay(tag: string, minIntervalMs: number): boolean {
+    if (this.muted) return false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const prev = this.lastPlayedAt[tag] ?? 0;
+    if (now - prev < minIntervalMs) return false;
+    this.lastPlayedAt[tag] = now;
+    return true;
+  }
+
   private playTone(
     freqStart: number,
     freqEnd: number,
@@ -28,6 +39,7 @@ class SoundEngine {
     gainPeak = 0.12,
     delay = 0
   ) {
+    if (this.activeVoices >= 10) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime + delay;
@@ -43,25 +55,35 @@ class SoundEngine {
 
     osc.connect(gain);
     gain.connect(ctx.destination);
+    this.activeVoices += 1;
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
 
   slash() {
+    if (!this.canPlay('slash', 45)) return;
     this.playTone(420, 140, 0.11, 'sawtooth', 0.08);
   }
 
   throwBlade() {
+    if (!this.canPlay('throw', 45)) return;
     this.playTone(920, 260, 0.12, 'triangle', 0.11);
     this.playTone(1380, 520, 0.08, 'sine', 0.06, 0.015);
   }
 
   blueStrike() {
+    if (!this.canPlay('blue', 60)) return;
     this.playTone(260, 820, 0.18, 'sawtooth', 0.14);
     this.playTone(540, 120, 0.28, 'triangle', 0.14, 0.04);
   }
 
   hit(crit = false) {
+    if (!this.canPlay(crit ? 'crit' : 'hit', 40)) return;
     if (crit) {
       this.playTone(220, 75, 0.16, 'square', 0.14);
       this.playTone(680, 320, 0.12, 'triangle', 0.1);
@@ -71,29 +93,35 @@ class SoundEngine {
   }
 
   playerHurt() {
+    if (!this.canPlay('hurt', 90)) return;
     this.playTone(160, 55, 0.2, 'sawtooth', 0.15);
   }
 
   dodge() {
+    if (!this.canPlay('dodge', 60)) return;
     this.playTone(300, 620, 0.12, 'sine', 0.08);
   }
 
   explosion() {
+    if (!this.canPlay('boom', 70)) return;
     this.playTone(130, 32, 0.34, 'sawtooth', 0.18);
     this.playTone(90, 28, 0.4, 'square', 0.12);
   }
 
   heal() {
+    if (!this.canPlay('heal', 90)) return;
     this.playTone(440, 660, 0.16, 'sine', 0.1);
     this.playTone(660, 880, 0.22, 'sine', 0.1, 0.09);
   }
 
   skillSpin() {
+    if (!this.canPlay('spin', 70)) return;
     this.playTone(280, 560, 0.22, 'sawtooth', 0.12);
     this.playTone(560, 220, 0.22, 'triangle', 0.1, 0.1);
   }
 
   skillTornado() {
+    if (!this.canPlay('tornado', 90)) return;
     this.playTone(200, 480, 0.35, 'sine', 0.13);
     this.playTone(320, 180, 0.4, 'triangle', 0.09, 0.12);
   }

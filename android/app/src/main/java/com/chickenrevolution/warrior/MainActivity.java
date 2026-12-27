@@ -31,6 +31,13 @@ public class MainActivity extends BridgeActivity {
 
         applyImmersiveFullscreen();
 
+        if (bridge != null && bridge.getWebView() != null) {
+            android.webkit.WebView webView = bridge.getWebView();
+            webView.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
+            webView.setVerticalScrollBarEnabled(false);
+            webView.setHorizontalScrollBarEnabled(false);
+        }
+
         // Guard against accidental single Back gesture exiting an active match.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
