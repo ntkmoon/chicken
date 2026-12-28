@@ -227,6 +227,7 @@ export function BattleArena({
   const joyPadRef = useRef<HTMLDivElement | null>(null);
   const joyKnobRef = useRef<HTMLImageElement | null>(null);
   const joyActivePointerRef = useRef<number | null>(null);
+  const joyBoundsRef = useRef<{ cx: number; cy: number; maxR: number } | null>(null);
   const actionsRef = useRef<{
     attack: () => void;
     dodge: () => void;
@@ -2026,7 +2027,7 @@ export function BattleArena({
             : profile.baseReach + stats.reachBonus * 2.4 + (triggerBlue ? 90 : 0);
           pendingPlayerSlash = null;
           pendingPlayerThrow = {
-            threshold: 0.04,
+            threshold: 0.1,
             isBlue: triggerBlue,
             weaponId: activeBladeDef.id,
             accentColor: activeBladeDef.accentColor,
@@ -2057,61 +2058,40 @@ export function BattleArena({
                   player.attackSwingIndex
                 );
 
-          const slashDuration =
-            (effectiveCategory === 'hammer'
-              ? 0.56
-              : effectiveCategory === 'axe' || vfxStyle === 'wolf_roar'
-              ? 0.48
+          // Lock slash VFX threshold & duration directly to player.attackDuration
+          // so every weapon's slash effect starts with the swing and ends right with recovery!
+          const slashThreshold =
+            effectiveCategory === 'hammer'
+              ? 0.24
+              : effectiveCategory === 'axe'
+              ? 0.16
               : effectiveCategory === 'spear'
-              ? 0.30
-              : 0.38) + (triggerBlue ? 0.08 : 0);
+              ? 0.1
+              : 0.14;
+          const slashDuration = Math.max(
+            0.22,
+            player.attackDuration *
+              (effectiveCategory === 'hammer'
+                ? 0.66
+                : effectiveCategory === 'axe'
+                ? 0.7
+                : effectiveCategory === 'spear'
+                ? 0.74
+                : 0.72)
+          );
 
           const finalRadius = Math.max(effectiveCategory === 'hammer' ? 68 : 62, hitRadius);
 
-          if (effectiveCategory === 'hammer') {
-            // Brief grounded slam windup synced EXACTLY with damage winStart (0.12)
-            pendingPlayerSlash = {
-              threshold: 0.12,
-              isBlue: triggerBlue,
-              isHammerCircle: true,
-              weaponKind: effectiveWeaponKind,
-              accentColor: activeSlashColor,
-              vfxStyle,
-              duration: slashDuration,
-              radius: finalRadius,
-            };
-          } else {
-            // Spawn melee slash VFX IMMEDIATELY on press — zero perceived delay!
-            pendingPlayerSlash = null;
-            slashes.push({
-              x: player.x,
-              y: player.y,
-              facing: player.facing,
-              isBlue: triggerBlue,
-              isSpin: false,
-              isHammerCircle: false,
-              weaponKind: effectiveWeaponKind,
-              accentColor: activeSlashColor,
-              vfxStyle,
-              life: slashDuration,
-              maxLife: slashDuration,
-              radius: finalRadius,
-            });
-            if (vfxStyle === 'axe_chop_blue' || vfxStyle === 'axe_chop_red') {
-              const impactX = player.x + player.facing * Math.round(finalRadius * 0.62);
-              screenShake = Math.max(screenShake, triggerBlue ? 0.2 : 0.12);
-              addGroundCrack(impactX, player.y, 'crack', triggerBlue ? 0.8 : 0.62);
-              addDustSplash(impactX, player.y, triggerBlue ? 0.85 : 0.68, 'skid', player.facing);
-              addParticles(impactX, player.y - 4, '#D6C3A5', triggerBlue ? 9 : 6, 105);
-            } else if (vfxStyle === 'blue_heavy' || vfxStyle === 'red_heavy' || triggerBlue) {
-              addGroundCrack(
-                player.x + player.facing * Math.round(hitRadius * 0.52),
-                player.y,
-                'crack',
-                triggerBlue ? 0.92 : 0.76
-              );
-            }
-          }
+          pendingPlayerSlash = {
+            threshold: slashThreshold,
+            isBlue: triggerBlue,
+            isHammerCircle: effectiveCategory === 'hammer',
+            weaponKind: effectiveWeaponKind,
+            accentColor: activeSlashColor,
+            vfxStyle,
+            duration: slashDuration,
+            radius: finalRadius,
+          };
         }
       },
       dodge: () => {
@@ -2683,18 +2663,30 @@ export function BattleArena({
 
             const winStart =
               activeCategory === 'hammer'
-                ? 0.12
+                ? 0.24
                 : activeCategory === 'axe'
-                ? 0.06
+                ? 0.16
                 : activeCategory === 'spear'
-                ? 0.02
-                : 0.04;
+                ? 0.1
+                : 0.14;
             const winEnd =
               activeCategory === 'hammer'
-                ? 0.62
+                ? 0.68
                 : activeCategory === 'spear'
-                ? 0.56
-                : 0.60;
+                ? 0.58
+                : 0.62;
+
+            // Allow early movement cancel out of late attack recovery when player actively pushes joystick/keys
+            if (progress > 0.72) {
+              const keys = keysRef.current;
+              const moveInput =
+                Math.hypot(dpadRef.current.x + gamepadAxisRef.current.x, dpadRef.current.y + gamepadAxisRef.current.y) > 0.12 ||
+                Boolean(keys['ArrowLeft'] || keys['KeyA'] || keys['ArrowRight'] || keys['KeyD'] || keys['ArrowUp'] || keys['KeyW'] || keys['ArrowDown'] || keys['KeyS']);
+              if (moveInput) {
+                player.attackTimer = 0;
+                pendingPlayerSlash = null;
+              }
+            }
 
             if (progress >= winStart && progress <= winEnd) {
               for (const e of enemies) {
@@ -3171,9 +3163,28 @@ export function BattleArena({
           } else {
             // Grunt & Boss melee AI
             if (e.windupTimer > 0) {
+              const enemyWindupDur = e.type === 'boss' ? 0.42 : 0.32;
+              const slashTriggerAt = enemyWindupDur * 0.58; // exact divePeck1 transition (p = 0.42)
+              const prevWindup = e.windupTimer;
               e.windupTimer -= dt;
+              const reach = e.type === 'boss' ? 86 : 58;
+              if (prevWindup > slashTriggerAt && e.windupTimer <= slashTriggerAt) {
+                const enemySlashDur = e.type === 'boss' ? 0.25 : 0.19;
+                slashes.push({
+                  x: e.x,
+                  y: e.y,
+                  facing: e.facing,
+                  isBlue: false,
+                  isSpin: false,
+                  weaponKind: e.type === 'boss' ? 'greatsword' : 'default',
+                  accentColor: '#EF4444',
+                  vfxStyle: e.type === 'boss' ? 'red_slam' : 'red_slash',
+                  life: enemySlashDur,
+                  maxLife: enemySlashDur,
+                  radius: Math.round(reach * 0.96),
+                });
+              }
               if (e.windupTimer <= 0) {
-                const reach = e.type === 'boss' ? 86 : 58;
                 if (e.type === 'boss') {
                   addRedShockwave(e.x + e.facing * 26, e.y, 1.05, true);
                   addDustSplash(e.x + e.facing * 30, e.y, 1.1, 'geyser', e.facing);
@@ -3196,20 +3207,6 @@ export function BattleArena({
                     0.82
                   );
                 }
-                const enemySlashDur = e.type === 'boss' ? 0.42 : 0.3;
-                slashes.push({
-                  x: e.x,
-                  y: e.y,
-                  facing: e.facing,
-                  isBlue: false,
-                  isSpin: false,
-                  weaponKind: e.type === 'boss' ? 'greatsword' : 'default',
-                  accentColor: '#EF4444',
-                  vfxStyle: e.type === 'boss' ? 'red_slam' : 'red_slash',
-                  life: enemySlashDur,
-                  maxLife: enemySlashDur,
-                  radius: Math.round(reach * 0.96),
-                });
                 if (Math.abs(player.x - e.x) <= reach && Math.abs(player.y - e.y) <= 44) {
                   damagePlayer(e.damage, e.x);
                 }
@@ -3224,7 +3221,7 @@ export function BattleArena({
                 e.y += e.vy * dt;
                 e.walkPhase += dt * 11;
               } else if (e.attackCooldown <= 0) {
-                e.windupTimer = e.type === 'boss' ? 0.5 : 0.42;
+                e.windupTimer = e.type === 'boss' ? 0.42 : 0.32;
                 e.attackCooldown = e.type === 'boss' ? 1.35 : 1.55;
               }
             }
@@ -3896,12 +3893,19 @@ export function BattleArena({
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
 
   const updateJoystick = (clientX: number, clientY: number) => {
-    const pad = joyPadRef.current;
-    if (!pad) return;
-    const rect = pad.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const maxR = rect.width * 0.42;
+    let bounds = joyBoundsRef.current;
+    if (!bounds) {
+      const pad = joyPadRef.current;
+      if (!pad) return;
+      const rect = pad.getBoundingClientRect();
+      bounds = {
+        cx: rect.left + rect.width / 2,
+        cy: rect.top + rect.height / 2,
+        maxR: rect.width * 0.44,
+      };
+      joyBoundsRef.current = bounds;
+    }
+    const { cx, cy, maxR } = bounds;
     let dx = clientX - cx;
     let dy = clientY - cy;
     const dist = Math.hypot(dx, dy);
@@ -3912,12 +3916,12 @@ export function BattleArena({
     const nx = maxR > 0 ? dx / maxR : 0;
     const ny = maxR > 0 ? dy / maxR : 0;
     const mag = Math.hypot(nx, ny);
-    if (mag < 0.08) {
+    if (mag < 0.04) {
       dpadRef.current.x = 0;
       dpadRef.current.y = 0;
     } else {
-      // Smoothly ramp velocity from deadzone edge up to full speed
-      const scaled = (Math.min(1, mag) - 0.08) / 0.92;
+      // Snappy ease-out curve so even light thumb nudges respond immediately with zero sluggish feel
+      const scaled = Math.pow((Math.min(1, mag) - 0.04) / 0.96, 0.72);
       dpadRef.current.x = (nx / mag) * scaled;
       dpadRef.current.y = (ny / mag) * scaled;
     }
@@ -3928,6 +3932,7 @@ export function BattleArena({
 
   const resetJoystick = () => {
     joyActivePointerRef.current = null;
+    joyBoundsRef.current = null;
     dpadRef.current.x = 0;
     dpadRef.current.y = 0;
     if (joyKnobRef.current) {
@@ -3955,6 +3960,12 @@ export function BattleArena({
         if (joyActivePointerRef.current !== null && joyActivePointerRef.current !== e.pointerId) return;
         e.preventDefault();
         joyActivePointerRef.current = e.pointerId;
+        const rect = e.currentTarget.getBoundingClientRect();
+        joyBoundsRef.current = {
+          cx: rect.left + rect.width / 2,
+          cy: rect.top + rect.height / 2,
+          maxR: rect.width * 0.44,
+        };
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {

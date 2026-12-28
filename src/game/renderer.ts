@@ -78,6 +78,53 @@ function ensureBgGradients(ctx: CanvasRenderingContext2D, padX: number) {
   }
 }
 
+// Automatically crops dead transparent side margins baked into legacy 512px power-of-2 biome PNGs
+// so wide-screen mirror tiling has ZERO dark vertical stripes or seam gaps.
+const opaqueXBoundsCache = new Map<HTMLImageElement, { sx: number; sw: number }>();
+
+function getOpaqueXBounds(img: HTMLImageElement): { sx: number; sw: number } {
+  const cached = opaqueXBoundsCache.get(img);
+  if (cached) return cached;
+  const fallback = { sx: 0, sw: img.naturalWidth };
+  if (typeof document === 'undefined' || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    return fallback;
+  }
+  try {
+    const sampleH = Math.min(64, img.naturalHeight);
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = sampleH;
+    const octx = c.getContext('2d', { willReadFrequently: true });
+    if (!octx) return fallback;
+    octx.drawImage(img, 0, 0, img.naturalWidth, sampleH);
+    const data = octx.getImageData(0, 0, c.width, sampleH).data;
+    let minX = c.width;
+    let maxX = -1;
+    for (let x = 0; x < c.width; x++) {
+      let colOpaque = false;
+      for (let y = 0; y < sampleH; y++) {
+        if (data[(y * c.width + x) * 4 + 3] > 24) {
+          colOpaque = true;
+          break;
+        }
+      }
+      if (colOpaque) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+    const result =
+      maxX > minX + 16
+        ? { sx: minX, sw: Math.max(1, maxX - minX) } // trim 1px soft edge safely
+        : fallback;
+    opaqueXBoundsCache.set(img, result);
+    return result;
+  } catch {
+    opaqueXBoundsCache.set(img, fallback);
+    return fallback;
+  }
+}
+
 function drawEllipseShadow(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, alpha = 0.36) {
   ctx.save();
   ctx.fillStyle = `rgba(10, 12, 16, ${alpha})`;
@@ -231,62 +278,62 @@ function getPlayerWeaponActionSprite(options: {
 
   const p = options.attackProgress;
   if (p > 0) {
-    // 1. SPEAR: rapid straight horizontal multi-thrust (high speed, alternating slight jab angle & long lunge)
+    // 1. SPEAR: rapid straight horizontal thrust synced directly with slash VFX (p = 0.10..0.84)
     if (options.weaponType === 'spear') {
       const altJab = (options.swingIndex ?? 0) % 2 === 1;
       const jabYOffset = altJab ? -3.5 : 0.5;
       const jabAngleOffset = altJab ? -0.05 : 0.02;
-      if (p < 0.16) {
-        const pullT = p / 0.16;
+      if (p < 0.10) {
+        const pullT = p / 0.10;
         return {
           key: 'heroChargeGrip',
           targetH: 62,
           handX: 20 - pullT * 8,
           handY: -17 + jabYOffset * pullT,
-          lungeX: -9 * pullT,
+          lungeX: -6 * pullT,
           swingOverrideAngle: 0.34 * (1 - pullT) + jabAngleOffset * pullT,
         };
       }
-      if (p < 0.38) {
-        const rawT = (p - 0.16) / 0.22;
+      if (p < 0.34) {
+        const rawT = (p - 0.10) / 0.24;
         const thrustT = 1 - Math.pow(1 - rawT, 3);
         return {
           key: altJab ? 'heroLungeThrustAlt' : 'heroLungeThrust',
           targetH: 62,
           handX: 12 + thrustT * 11,
           handY: -14 + jabYOffset,
-          lungeX: -9 + thrustT * 42,
+          lungeX: -6 + thrustT * 36,
           swingOverrideAngle: jabAngleOffset,
         };
       }
-      if (p < 0.68) {
-        const holdT = (p - 0.38) / 0.3;
+      if (p < 0.72) {
+        const holdT = (p - 0.34) / 0.38;
         return {
           key: altJab ? 'heroLungeThrust' : 'heroLungeThrustAlt',
           targetH: 62,
           handX: 23 - holdT * 5,
           handY: -14 + jabYOffset * (1 - holdT * 0.4),
-          lungeX: 33 - holdT * 8,
+          lungeX: 30 - holdT * 10,
           swingOverrideAngle: jabAngleOffset * (1 - holdT * 0.5),
         };
       }
-      const recT = (p - 0.68) / 0.32;
+      const recT = (p - 0.72) / 0.28;
       return {
         key: 'heroChargeGrip',
         targetH: 62,
         handX: 20 - recT * 4,
         handY: -17.5,
-        lungeX: 25 * (1 - recT),
+        lungeX: 20 * (1 - recT),
         swingOverrideAngle: 0.34 * recT,
       };
     }
 
-    // 2. HAMMER: very slow heavy overhead windup with brief apex hang -> thunderous 360° ground slam
+    // 2. HAMMER: snappy heavy windup (0..0.24) -> thunderous 360° ground slam synced with shockwave (0.24..0.90)
     if (options.weaponType === 'hammer') {
-      if (p < 0.30) {
-        const wt = p / 0.30;
+      if (p < 0.24) {
+        const wt = p / 0.24;
         return {
-          key: 'swingRaise1',
+          key: wt < 0.55 ? 'swingRaise1' : 'swingRaise2',
           targetH: 66,
           handX: -19 - wt * 4,
           handY: -41 - wt * 5,
@@ -294,22 +341,11 @@ function getPlayerWeaponActionSprite(options: {
           swingOverrideAngle: -1.85 - wt * 0.58,
         };
       }
-      if (p < 0.44) {
-        const wt = (p - 0.30) / 0.14;
-        return {
-          key: 'swingRaise2',
-          targetH: 66,
-          handX: -23 - wt * 1,
-          handY: -46 + wt * 2,
-          lungeX: -6,
-          swingOverrideAngle: -2.43 - wt * 0.14,
-        };
-      }
-      if (p < 0.58) {
-        const st = (p - 0.44) / 0.14;
+      if (p < 0.46) {
+        const st = (p - 0.24) / 0.22;
         const slamEase = st * st;
         return {
-          key: st < 0.48 ? 'divePeck1' : 'heroGroundSlam',
+          key: st < 0.45 ? 'divePeck1' : 'heroGroundSlam',
           targetH: 61,
           handX: -10 + slamEase * 28,
           handY: -36 + slamEase * 28,
@@ -317,8 +353,8 @@ function getPlayerWeaponActionSprite(options: {
           swingOverrideAngle: -2.35 + slamEase * 2.86,
         };
       }
-      if (p < 0.82) {
-        const ht = (p - 0.58) / 0.24;
+      if (p < 0.78) {
+        const ht = (p - 0.46) / 0.32;
         return {
           key: 'heroGroundSlam',
           targetH: 59,
@@ -328,7 +364,7 @@ function getPlayerWeaponActionSprite(options: {
           swingOverrideAngle: 0.51 - ht * 0.06,
         };
       }
-      const rt = (p - 0.82) / 0.18;
+      const rt = (p - 0.78) / 0.22;
       return {
         key: rt < 0.5 ? 'heroRaiseShout' : 'heroPowerStance',
         targetH: 63,
@@ -339,32 +375,21 @@ function getPlayerWeaponActionSprite(options: {
       };
     }
 
-    // 3. AXE: slow tight heavy chop directly in front with strong follow-through
+    // 3. AXE: snappy heavy chop synced directly with slash VFX (p = 0.16..0.86)
     if (options.weaponType === 'axe') {
-      if (p < 0.22) {
-        const wt = p / 0.22;
+      if (p < 0.16) {
+        const wt = p / 0.16;
         return {
-          key: 'swingRaise1',
+          key: wt < 0.55 ? 'swingRaise1' : 'swingRaise2',
           targetH: 65,
           handX: -20 - wt * 2,
           handY: -40 - wt * 3,
           lungeX: -4 * wt,
-          swingOverrideAngle: -1.92 - wt * 0.35,
+          swingOverrideAngle: -1.92 - wt * 0.38,
         };
       }
-      if (p < 0.32) {
-        const wt = (p - 0.22) / 0.10;
-        return {
-          key: 'swingRaise2',
-          targetH: 65,
-          handX: -22 - wt * 1,
-          handY: -43 + wt * 2,
-          lungeX: -5,
-          swingOverrideAngle: -2.27 - wt * 0.12,
-        };
-      }
-      if (p < 0.54) {
-        const ct = (p - 0.32) / 0.22;
+      if (p < 0.46) {
+        const ct = (p - 0.16) / 0.3;
         return {
           key: ct < 0.42 ? 'heroLungeThrust' : 'divePeck1',
           targetH: 62,
@@ -374,8 +399,8 @@ function getPlayerWeaponActionSprite(options: {
           swingOverrideAngle: -2.0 + ct * 2.38,
         };
       }
-      if (p < 0.78) {
-        const st = (p - 0.54) / 0.24;
+      if (p < 0.76) {
+        const st = (p - 0.46) / 0.3;
         return {
           key: st < 0.45 ? 'divePeck2' : 'heroGroundSlam',
           targetH: 60,
@@ -385,7 +410,7 @@ function getPlayerWeaponActionSprite(options: {
           swingOverrideAngle: 0.38 + st * 0.12,
         };
       }
-      const rt = (p - 0.78) / 0.22;
+      const rt = (p - 0.76) / 0.24;
       return {
         key: rt < 0.5 ? 'heroRaiseShout' : 'heroPowerStance',
         targetH: 62,
@@ -396,32 +421,21 @@ function getPlayerWeaponActionSprite(options: {
       };
     }
 
-    // 2. GREATSWORD / AXE / HAMMER: hilt clamped to raised near wing (-21,-41 -> -23,-39) -> plunging cleave -> ground slam fist (+19,-10)
+    // 2. GREATSWORD: quick raise (0..0.14) -> plunging cleave synced with slash VFX (0.14..0.86)
     if (options.weaponType === 'greatsword') {
-      if (p < 0.18) {
-        const wt = p / 0.18;
+      if (p < 0.14) {
+        const wt = p / 0.14;
         return {
-          key: 'swingRaise1',
+          key: wt < 0.55 ? 'swingRaise1' : 'swingRaise2',
           targetH: 65,
-          handX: -20 - wt * 2,
+          handX: -20 - wt * 3,
           handY: -40 - wt * 2,
           lungeX: -4 * wt,
-          swingOverrideAngle: -1.95 - wt * 0.32,
+          swingOverrideAngle: -1.95 - wt * 0.35,
         };
       }
-      if (p < 0.32) {
-        const wt = (p - 0.18) / 0.14;
-        return {
-          key: 'swingRaise2',
-          targetH: 65,
-          handX: -22 - wt * 2,
-          handY: -40 + wt * 2,
-          lungeX: -5,
-          swingOverrideAngle: -2.27 - wt * 0.15,
-        };
-      }
-      if (p < 0.56) {
-        const ct = (p - 0.32) / 0.24;
+      if (p < 0.48) {
+        const ct = (p - 0.14) / 0.34;
         return {
           key: ct < 0.42 ? 'heroLungeThrust' : 'divePeck1',
           targetH: 63,
@@ -431,8 +445,8 @@ function getPlayerWeaponActionSprite(options: {
           swingOverrideAngle: -2.0 + ct * 2.32,
         };
       }
-      if (p < 0.8) {
-        const st = (p - 0.56) / 0.24;
+      if (p < 0.78) {
+        const st = (p - 0.48) / 0.3;
         return {
           key: st < 0.45 ? 'divePeck2' : 'heroGroundSlam',
           targetH: 60,
@@ -442,7 +456,7 @@ function getPlayerWeaponActionSprite(options: {
           swingOverrideAngle: 0.32 + st * 0.16,
         };
       }
-      const rt = (p - 0.8) / 0.2;
+      const rt = (p - 0.78) / 0.22;
       return {
         key: rt < 0.5 ? 'heroRaiseShout' : 'heroPowerStance',
         targetH: 63,
@@ -453,21 +467,21 @@ function getPlayerWeaponActionSprite(options: {
       };
     }
 
-    // 3. THROWING BLADE (ĐAO NÉM ĐƠN): windup pull back -> whip forward release -> empty-hand follow-through -> ready next blade
+    // 3. THROWING BLADE (ĐAO NÉM ĐƠN): fast pull back (0..0.10) -> instant release -> snappy recovery
     if (options.weaponType === 'twinblade') {
-      if (p < 0.28) {
-        const wt = p / 0.28;
+      if (p < 0.10) {
+        const wt = p / 0.10;
         return {
           key: 'swingRaise1',
           targetH: 63,
-          handX: -20 - wt * 5,
-          handY: -39 - wt * 4,
-          lungeX: -4 * wt,
-          swingOverrideAngle: -2.42 - wt * 0.35,
+          handX: -20 - wt * 4,
+          handY: -39 - wt * 3,
+          lungeX: -3 * wt,
+          swingOverrideAngle: -2.42 - wt * 0.3,
         };
       }
-      if (p < 0.36) {
-        const rt = (p - 0.28) / 0.08;
+      if (p < 0.28) {
+        const rt = (p - 0.10) / 0.18;
         return {
           key: 'heroLungeThrust',
           targetH: 63,
@@ -478,7 +492,7 @@ function getPlayerWeaponActionSprite(options: {
         };
       }
       if (p < 0.62) {
-        const ft = (p - 0.36) / 0.26;
+        const ft = (p - 0.28) / 0.34;
         return {
           key: ft < 0.55 ? 'heroLungeThrust' : 'divePeck1',
           targetH: 62,
@@ -488,52 +502,32 @@ function getPlayerWeaponActionSprite(options: {
           hideWeapon: true,
         };
       }
-      if (p < 0.82) {
-        return {
-          key: 'heroChargeGrip',
-          targetH: 62,
-          handX: 20,
-          handY: -18,
-          lungeX: 3,
-          hideWeapon: true,
-        };
-      }
-      const nt = (p - 0.82) / 0.18;
+      const nt = (p - 0.62) / 0.38;
       return {
         key: 'heroChargeGrip',
         targetH: 62,
         handX: 20 + nt * 1,
         handY: -18,
         lungeX: 2 * (1 - nt),
+        hideWeapon: nt < 0.45,
         swingOverrideAngle: -0.4 + nt * 0.22,
       };
     }
 
-    // 4. DEFAULT SWORD / KATANA: authentic raised-wing overhead chop (-24,-46 -> +16,-12)
-    if (p < 0.18) {
-      const wt = p / 0.18;
+    // 4. DEFAULT SWORD / KATANA: crisp overhead windup (0..0.14) -> chop synced with slash VFX (0.14..0.86)
+    if (p < 0.14) {
+      const wt = p / 0.14;
       return {
-        key: 'swingRaise1',
+        key: wt < 0.55 ? 'swingRaise1' : 'swingRaise2',
         targetH: 65,
-        handX: -19 - wt * 4,
-        handY: -42 - wt * 5,
+        handX: -19 - wt * 5,
+        handY: -42 - wt * 4,
         lungeX: -3 * wt,
-        swingOverrideAngle: -1.92 - wt * 0.3,
+        swingOverrideAngle: -1.92 - wt * 0.38,
       };
     }
-    if (p < 0.3) {
-      const wt = (p - 0.18) / 0.12;
-      return {
-        key: 'swingRaise2',
-        targetH: 65,
-        handX: -23 - wt * 2,
-        handY: -45 + wt * 4,
-        lungeX: -4,
-        swingOverrideAngle: -2.22 - wt * 0.18,
-      };
-    }
-    if (p < 0.58) {
-      const st = (p - 0.3) / 0.28;
+    if (p < 0.48) {
+      const st = (p - 0.14) / 0.34;
       return {
         key: st < 0.44 ? 'heroLungeThrust' : 'divePeck1',
         targetH: 63,
@@ -543,8 +537,8 @@ function getPlayerWeaponActionSprite(options: {
         swingOverrideAngle: -2.18 + st * 2.42,
       };
     }
-    if (p < 0.8) {
-      const ft = (p - 0.58) / 0.22;
+    if (p < 0.78) {
+      const ft = (p - 0.48) / 0.3;
       return {
         key: 'divePeck2',
         targetH: 62,
@@ -554,7 +548,7 @@ function getPlayerWeaponActionSprite(options: {
         swingOverrideAngle: 0.24 + ft * 0.18,
       };
     }
-    const rt = (p - 0.8) / 0.2;
+    const rt = (p - 0.78) / 0.22;
     return {
       key: options.isBlueStrike && rt < 0.6 ? 'heroRaiseShout' : 'heroChargeGrip',
       targetH: 62,
@@ -1730,28 +1724,30 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
     mainW: number
   ) => {
     if (!img || !img.complete || img.naturalWidth <= 0) return;
+    const { sx, sw } = getOpaqueXBounds(img);
+    const sh = img.naturalHeight;
     if (padX > 0) {
-      const wingW = Math.max(CANVAS_WIDTH, padX + 40);
-      // Center primary strip aligned cleanly to [0, CANVAS_WIDTH] so mirror seams match perfectly
-      ctx.drawImage(img, 0, y, CANVAS_WIDTH, h);
-      // Mirrored left wing: image u=0 sits right at x=0, extending left to -wingW
+      const wingW = Math.max(CANVAS_WIDTH, padX + 48);
+      // Center primary strip aligned cleanly to [0, CANVAS_WIDTH] with transparent border cropped out
+      ctx.drawImage(img, sx, 0, sw, sh, -0.5, y, CANVAS_WIDTH + 1, h);
+      // Mirrored left wing: exact cropped u=0 sits right at x=0, extending left to -wingW
       ctx.save();
       ctx.scale(-1, 1);
-      ctx.drawImage(img, 0, y, wingW, h);
+      ctx.drawImage(img, sx, 0, sw, sh, -0.5, y, wingW + 1, h);
       ctx.restore();
-      // Mirrored right wing: image u=1 sits right at x=CANVAS_WIDTH, extending right to CANVAS_WIDTH + wingW
+      // Mirrored right wing: exact cropped u=1 sits right at x=CANVAS_WIDTH, extending right to CANVAS_WIDTH + wingW
       ctx.save();
       ctx.translate(CANVAS_WIDTH, 0);
       ctx.scale(-1, 1);
-      ctx.drawImage(img, -wingW, y, wingW, h);
+      ctx.drawImage(img, sx, 0, sw, sh, -wingW - 0.5, y, wingW + 1, h);
       ctx.restore();
     } else {
-      ctx.drawImage(img, 0, y, mainW, h);
+      ctx.drawImage(img, sx, 0, sw, sh, 0, y, mainW, h);
     }
   };
 
-  drawWideLayer(state.skyImage, -12, 282, CANVAS_WIDTH + 42);
-  drawWideLayer(state.groundImage, 120, CANVAS_HEIGHT - 108, CANVAS_WIDTH + 52);
+  drawWideLayer(state.skyImage, -12, 282, CANVAS_WIDTH + 2);
+  drawWideLayer(state.groundImage, 120, CANVAS_HEIGHT - 108, CANVAS_WIDTH + 2);
 
   // Subtle soft vignette on far extended side wings to keep focus on the main 960px combat zone
   if (padX > 8 && cachedLeftWingGrad && cachedRightWingGrad) {
@@ -2249,7 +2245,8 @@ export function renderArenaFrame(ctx: CanvasRenderingContext2D, state: ArenaRend
         drawHealingHalo(ctx, state.npcSprites, e.x, e.y, e.scale * 0.92, state.time, 0.88);
       }
       const cfg = getEnemyDrawConfig(e);
-      const attackProg = e.windupTimer > 0 ? 1 - e.windupTimer / 0.45 : 0;
+      const enemyWindupDur = e.type === 'boss' ? 0.42 : 0.32;
+      const attackProg = e.windupTimer > 0 ? Math.max(0, Math.min(1, 1 - e.windupTimer / enemyWindupDur)) : 0;
 
       // Kamikaze flashing warning
       const flash = e.hitFlashTimer > 0 || (isKamikazeArmed && Math.floor(state.time * 16) % 2 === 0);

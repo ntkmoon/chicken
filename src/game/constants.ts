@@ -1273,8 +1273,8 @@ export function computePlayerStats(save: PlayerSaveData) {
   );
   const moveSpeed = 235 * speedMultiplier;
   const attackLockDuration = Math.max(
-    0.36,
-    0.68 - save.upgrades.speed * 0.003 - weapon.speedBonusPct * 0.003
+    0.28,
+    0.48 - save.upgrades.speed * 0.0025 - weapon.speedBonusPct * 0.0025
   );
 
   const critRate = Math.min(0.90, 0.08 + save.upgrades.crit * 0.016 + weapon.critBonusPct / 100);
