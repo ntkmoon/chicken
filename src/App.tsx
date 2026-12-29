@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Infinity as InfinityIcon, Users } from 'lucide-react';
 import { ArmoryScreen } from './components/ArmoryScreen';
 import { BattleArena } from './components/BattleArena';
@@ -12,6 +12,7 @@ import { COOP_SLOT_COLORS, CoopMatchEndedPayload, CoopRoomSnapshot } from './gam
 import {
   DEFAULT_SAVE,
   GAME_ASSETS,
+  hydrateSaveFromDevice,
   loadSaveData,
   MAX_STAGE,
   persistSaveData,
@@ -41,6 +42,9 @@ export default function App() {
   const [coopSelfId, setCoopSelfId] = useState<string | null>(null);
   const [coopResult, setCoopResult] = useState<CoopMatchEndedPayload | null>(null);
   const [inviteRoomCode, setInviteRoomCode] = useState<string | null>(() => readRoomCodeFromUrl());
+  const storageHydratedRef = useRef(false);
+
+  const appVersion = (import.meta.env.VITE_APP_VERSION as string | undefined)?.trim() || '1.0.1';
 
   useEffect(() => {
     if (inviteRoomCode) {
@@ -48,9 +52,26 @@ export default function App() {
     }
   }, [inviteRoomCode]);
 
+  // Restore save from native Android SharedPreferences if newer than WebView localStorage
   useEffect(() => {
-    persistSaveData(saveData);
+    let active = true;
+    hydrateSaveFromDevice(loadSaveData()).then((hydrated) => {
+      if (!active) return;
+      storageHydratedRef.current = true;
+      if (hydrated) {
+        setSaveData(hydrated);
+        setActiveStage(hydrated.highestUnlockedStage);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     sound.setMuted(saveData.muted);
+    if (!storageHydratedRef.current) return;
+    persistSaveData(saveData);
   }, [saveData]);
 
   // Warm up global sprite cache immediately so battle starts with 100% loaded equipment
@@ -244,12 +265,15 @@ export default function App() {
   }, []);
 
   const handleResetProgress = useCallback(() => {
-    const fresh = {
+    const fresh: PlayerSaveData = {
       ...DEFAULT_SAVE,
       upgrades: { ...DEFAULT_SAVE.upgrades },
       unlockedWeapons: [...DEFAULT_SAVE.unlockedWeapons],
       unlockedHelmets: [...DEFAULT_SAVE.unlockedHelmets],
+      updatedAt: Date.now(),
     };
+    storageHydratedRef.current = true;
+    persistSaveData(fresh, false);
     setSaveData(fresh);
     setActiveStage(1);
     setConfirmReset(false);
@@ -257,8 +281,11 @@ export default function App() {
   }, []);
 
   const handleImportSave = useCallback((imported: PlayerSaveData) => {
-    setSaveData(imported);
-    setActiveStage(imported.highestUnlockedStage);
+    const stamped: PlayerSaveData = { ...imported, updatedAt: Date.now() };
+    storageHydratedRef.current = true;
+    persistSaveData(stamped, false);
+    setSaveData(stamped);
+    setActiveStage(stamped.highestUnlockedStage);
   }, []);
 
   if (screen === 'COOP_LOBBY') {
@@ -463,7 +490,7 @@ export default function App() {
             className="absolute top-2.5 right-4 font-mono-num text-[11px] sm:text-sm font-extrabold tracking-wider text-white pointer-events-none"
             style={{ textShadow: '0 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000' }}
           >
-            V1.0.0
+            V{appVersion}
           </span>
         </div>
 

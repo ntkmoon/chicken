@@ -87,10 +87,15 @@ jobs:
         run: npm install --include=dev --no-audit --no-fund
 
       - name: Build web bundle & sync Capacitor Android
+        shell: bash
         env:
           VITE_COOP_SERVER_URL: https://chicken-revolution-coop.onrender.com
         run: |
-          npm run build
+          NEXT_CODE=$((100 + GITHUB_RUN_NUMBER))
+          APP_VER="1.0.${GITHUB_RUN_NUMBER}"
+          echo "VERSION_CODE=$NEXT_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$APP_VER" >> "$GITHUB_ENV"
+          VITE_APP_VERSION="$APP_VER" VITE_APP_VERSION_CODE="$NEXT_CODE" npm run build
           npx cap sync android
 
       - name: Prepare persistent signing key & auto version
@@ -101,21 +106,31 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          NEXT_CODE=$((100 + GITHUB_RUN_NUMBER))
-          echo "VERSION_CODE=$NEXT_CODE" >> "$GITHUB_ENV"
-          echo "VERSION_NAME=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
-          echo "Build version: 1.0.${GITHUB_RUN_NUMBER} (versionCode=$NEXT_CODE)"
+          echo "Build version: ${VERSION_NAME} (versionCode=${VERSION_CODE})"
+          SET_COUNT=0
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "$ANDROID_KEY_ALIAS" ] && SET_COUNT=$((SET_COUNT + 1))
 
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+          if [ "$SET_COUNT" -eq 3 ]; then
             KEYSTORE_PATH="$RUNNER_TEMP/crw-signing.jks"
             echo "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
+            if [ ! -s "$KEYSTORE_PATH" ]; then
+              echo "::error::Decoded keystore is empty. Check ANDROID_KEYSTORE_BASE64 secret."
+              exit 1
+            fi
             echo "SIGNING_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
             echo "SIGNING_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "SIGNING_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
             echo "SIGNING_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "USING_PERSISTENT_KEY=true" >> "$GITHUB_ENV"
             echo "Persistent signing keystore loaded."
+          elif [ "$SET_COUNT" -gt 0 ]; then
+            echo "::error::Only ${SET_COUNT}/3 required signing secrets are configured! Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS in GitHub Secrets so updates never conflict."
+            exit 1
           else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set yet. This APK uses a temporary debug key and future updates will conflict until Secrets are added (see ANDROID_BUILD.md)."
+            echo "USING_PERSISTENT_KEY=false" >> "$GITHUB_ENV"
+            echo "::warning::Chưa thiết lập GitHub Secrets cho khóa ký cố định. APK này dùng khóa tạm ngẫu nhiên và SẼ xung đột gói ở lần cập nhật sau (xem ANDROID_BUILD.md)."
           fi
 
       - name: Build Debug APK with Gradle
@@ -124,6 +139,33 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK signature & write summary
+        if: success()
+        shell: bash
+        run: |
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          SHA256="không rõ"
+          if [ -n "$APKSIGNER" ] && [ -f "$APK_PATH" ]; then
+            SHA256="$("$APKSIGNER" verify --print-certs "$APK_PATH" 2>/dev/null | awk -F': ' '/certificate SHA-256 digest/{print $2; exit}' || echo 'không đọc được')"
+          fi
+          {
+            echo "## Kết quả build APK — Chicken Revolution: Warrior"
+            echo ""
+            echo "| Mục | Giá trị |"
+            echo "| --- | --- |"
+            echo "| Phiên bản | \`V${VERSION_NAME}\` |"
+            echo "| versionCode | \`${VERSION_CODE}\` |"
+            echo "| Vân tay SHA-256 | \`${SHA256}\` |"
+            if [ "$USING_PERSISTENT_KEY" = "true" ]; then
+              echo "| Trạng thái khóa ký | ✅ **Khóa cố định** — các bản sau cài đè cập nhật bình thường |"
+            else
+              echo "| Trạng thái khóa ký | ⚠️ **Khóa tạm ngẫu nhiên** — SẼ báo xung đột gói khi cài đè! |"
+              echo ""
+              echo "Để mở khóa cập nhật đè vĩnh viễn, hãy thêm 4 GitHub Secrets: \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEY_PASSWORD\` (xem hướng dẫn trong \`ANDROID_BUILD.md\`)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary keystore
         if: always()

@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { Preferences } from '@capacitor/preferences';
 import {
   CombatEffectSpriteKey,
   CostumeDef,
@@ -1194,7 +1196,23 @@ export function sanitizeSaveData(parsed: Partial<PlayerSaveData> | null | undefi
     clearedStages: Array.isArray(parsed.clearedStages)
       ? parsed.clearedStages.filter((n) => typeof n === 'number' && Number.isFinite(n))
       : [],
+    updatedAt:
+      typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) && parsed.updatedAt > 0
+        ? parsed.updatedAt
+        : undefined,
   };
+}
+
+function getSaveProgressScore(save: PlayerSaveData): number {
+  const upgradeSum = Object.values(save.upgrades).reduce((acc, v) => acc + (Number.isFinite(v) ? v : 0), 0);
+  return (
+    save.clearedStages.length * 10000 +
+    save.highestUnlockedStage * 2000 +
+    upgradeSum * 500 +
+    save.unlockedWeapons.length * 400 +
+    save.unlockedHelmets.length * 400 +
+    save.gold
+  );
 }
 
 export function loadSaveData(): PlayerSaveData {
@@ -1207,11 +1225,58 @@ export function loadSaveData(): PlayerSaveData {
   }
 }
 
-export function persistSaveData(data: PlayerSaveData): void {
+export function persistSaveData(data: PlayerSaveData, stampTimestamp = true): PlayerSaveData {
+  const payload: PlayerSaveData = stampTimestamp ? { ...data, updatedAt: Date.now() } : data;
+  const json = JSON.stringify(payload);
   try {
-    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(SAVE_STORAGE_KEY, json);
   } catch {
     // Ignore storage quota errors
+  }
+  if (Capacitor.isNativePlatform()) {
+    void Preferences.set({ key: SAVE_STORAGE_KEY, value: json }).catch(() => {
+      // Ignore native storage errors
+    });
+  }
+  return payload;
+}
+
+export async function hydrateSaveFromDevice(current: PlayerSaveData): Promise<PlayerSaveData | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const { value } = await Preferences.get({ key: SAVE_STORAGE_KEY });
+    if (!value) {
+      // First run after update: seed native storage from existing localStorage if present
+      const hasLocal = Boolean(localStorage.getItem(SAVE_STORAGE_KEY));
+      if (hasLocal) {
+        const seeded: PlayerSaveData = { ...current, updatedAt: current.updatedAt ?? Date.now() };
+        await Preferences.set({ key: SAVE_STORAGE_KEY, value: JSON.stringify(seeded) });
+      }
+      return null;
+    }
+    const nativeSave = sanitizeSaveData(JSON.parse(value) as Partial<PlayerSaveData>);
+    const hasLocal = Boolean(localStorage.getItem(SAVE_STORAGE_KEY));
+    if (!hasLocal) {
+      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(nativeSave));
+      return nativeSave;
+    }
+    const nativeTs = nativeSave.updatedAt ?? 0;
+    const localTs = current.updatedAt ?? 0;
+    if (nativeTs > localTs) {
+      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(nativeSave));
+      return nativeSave;
+    }
+    if (nativeTs === 0 && localTs === 0 && getSaveProgressScore(nativeSave) > getSaveProgressScore(current)) {
+      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(nativeSave));
+      return nativeSave;
+    }
+    // Local is newer or equal -> keep localStorage and sync upward to native storage
+    if (localTs > nativeTs) {
+      await Preferences.set({ key: SAVE_STORAGE_KEY, value: JSON.stringify(current) });
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -1273,8 +1338,8 @@ export function computePlayerStats(save: PlayerSaveData) {
   );
   const moveSpeed = 235 * speedMultiplier;
   const attackLockDuration = Math.max(
-    0.28,
-    0.48 - save.upgrades.speed * 0.0025 - weapon.speedBonusPct * 0.0025
+    0.38,
+    0.64 - save.upgrades.speed * 0.0033 - weapon.speedBonusPct * 0.0033
   );
 
   const critRate = Math.min(0.90, 0.08 + save.upgrades.crit * 0.016 + weapon.critBonusPct / 100);

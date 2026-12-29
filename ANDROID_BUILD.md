@@ -38,7 +38,11 @@ Vào kho **GitHub → Settings → Secrets and variables → Actions → New rep
 3. `ANDROID_KEY_ALIAS`: `crwkey`
 4. `ANDROID_KEY_PASSWORD`: mật khẩu key (thường giống mật khẩu keystore).
 
-Từ bây giờ, mỗi lần chạy workflow **Build Android APK**, file APK sẽ luôn dùng **cùng 1 chữ ký số** và có **`versionCode` cao hơn** → chỉ cần chạm mở để **Cập nhật** trực tiếp!
+Từ bây giờ, mỗi lần chạy workflow **Build Android APK**, file APK sẽ luôn dùng **cùng 1 chữ ký số**, có **`versionCode` cao hơn**, và hiển thị đúng số **`V1.0.x`** trên góc phải màn hình chính!
+
+> **Cách kiểm tra chắc chắn đã hết lỗi xung đột gói:** Mở kết quả run trên **GitHub → Actions → Build Android APK** và xem bảng **Kết quả build APK** ở cuối trang:
+> - Nếu thấy ✅ **Khóa cố định** và **Vân tay SHA-256** giống hệt nhau giữa 2 lần build → cài đè cập nhật 100% thành công.
+> - Nếu thấy ⚠️ **Khóa tạm ngẫu nhiên** → nghĩa là bạn chưa nhập đủ 4 GitHub Secrets ở trên nên bản APK vẫn bị Android báo xung đột gói.
 
 ---
 

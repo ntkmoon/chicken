@@ -2069,15 +2069,15 @@ export function BattleArena({
               ? 0.1
               : 0.14;
           const slashDuration = Math.max(
-            0.22,
+            0.3,
             player.attackDuration *
               (effectiveCategory === 'hammer'
-                ? 0.66
+                ? 0.78
                 : effectiveCategory === 'axe'
-                ? 0.7
+                ? 0.8
                 : effectiveCategory === 'spear'
-                ? 0.74
-                : 0.72)
+                ? 0.84
+                : 0.82)
           );
 
           const finalRadius = Math.max(effectiveCategory === 'hammer' ? 68 : 62, hitRadius);
@@ -2677,7 +2677,7 @@ export function BattleArena({
                 : 0.62;
 
             // Allow early movement cancel out of late attack recovery when player actively pushes joystick/keys
-            if (progress > 0.72) {
+            if (progress > 0.8) {
               const keys = keysRef.current;
               const moveInput =
                 Math.hypot(dpadRef.current.x + gamepadAxisRef.current.x, dpadRef.current.y + gamepadAxisRef.current.y) > 0.12 ||
@@ -4674,8 +4674,8 @@ export function BattleArena({
             }}
           >
             {renderJoystick(
-              'w-[clamp(74px,32dvh,124px)] h-[clamp(74px,32dvh,124px)]',
-              'w-[46%] h-[46%]'
+              'w-[clamp(108px,39dvh,158px)] h-[clamp(108px,39dvh,158px)]',
+              'w-[44%] h-[44%]'
             )}
           </div>
 
@@ -4725,7 +4725,10 @@ export function BattleArena({
 
           <div className="w-full max-w-[540px] flex-1 flex items-center justify-between gap-3 py-2">
             <div className="flex items-center justify-center pl-1">
-              {renderJoystick('w-32 h-32 min-[400px]:w-36 min-[400px]:h-36', 'w-14 h-14 min-[400px]:w-16 min-[400px]:h-16')}
+              {renderJoystick(
+                'w-[148px] h-[148px] min-[400px]:w-[168px] min-[400px]:h-[168px]',
+                'w-[64px] h-[64px] min-[400px]:w-[74px] min-[400px]:h-[74px]'
+              )}
             </div>
 
             <div className="flex flex-col items-end justify-center gap-3 pr-1">

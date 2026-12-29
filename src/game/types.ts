@@ -241,6 +241,7 @@ export interface PlayerSaveData {
   endlessBestKills: number;
   endlessBestWave: number;
   muted: boolean;
+  updatedAt?: number;
 }
 
 export interface ActiveBuff {

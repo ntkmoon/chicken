@@ -16,8 +16,8 @@ def customKeyAlias = envOrProp('SIGNING_KEY_ALIAS')
 def customKeyPass = envOrProp('SIGNING_KEY_PASSWORD', customStorePass)
 def hasCustomSigning = customStoreFile && file(customStoreFile).exists() && customStorePass && customKeyAlias
 
-def resolvedVersionCode = (envOrProp('VERSION_CODE', '101')).toInteger()
-def resolvedVersionName = envOrProp('VERSION_NAME', '1.0.1')
+def resolvedVersionCode = (envOrProp('VERSION_CODE', '102')).toInteger()
+def resolvedVersionName = envOrProp('VERSION_NAME', '1.0.2')
 
 android {
     namespace = "com.chickenrevolution.warrior"
